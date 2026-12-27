@@ -66,7 +66,11 @@ inputs_changed() {
   [[ -n "$hit" ]]
 }
 
-bloodshot_inputs=("$ROOT/workspace.blood" "$ROOT/src" "$ROOT/pkg")
+# Binaries hold the staged arm64 wgpu-native and the path of the staged FFmpeg,
+# so a new `setup` makes them stale. Empty everywhere else.
+native_inputs=()
+if [[ -f "${BS_ARM64_DEPS:-}/.complete" ]]; then native_inputs=("$BS_ARM64_DEPS/.complete"); fi
+bloodshot_inputs=("$ROOT/workspace.blood" "$ROOT/src" "$ROOT/pkg" ${native_inputs[@]+"${native_inputs[@]}"})
 # Films under src/examples/ never import sibling films, and standalone tools in
 # src/cli/ never import src/examples/, so editing a film only invalidates its
 # own binary while engine, pkg/, and workspace.blood edits still invalidate all
