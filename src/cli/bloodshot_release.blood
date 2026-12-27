@@ -33,7 +33,7 @@ priv fn clone_target(target: Option<ReleaseTarget>) -> Option<ReleaseTarget> {
 }
 
 priv fn host_targets(targets: ReleaseTargets) -> HostTargets {
-    if std.os.target() is .Linux {
+    if std.os.target() is .Linux && std.os.host_cpu() is .X86_64 {
         HostTargets { target: clone_target(targets.linux_x64), signature: clone_target(targets.linux_x64_sig) }
     } else if std.os.target() is .MacOs {
         HostTargets { target: clone_target(targets.macos_arm64), signature: .None }
@@ -43,7 +43,11 @@ priv fn host_targets(targets: ReleaseTargets) -> HostTargets {
 }
 
 priv fn host_target_label() -> str {
-    if std.os.target() is .Linux { "linux-x64" } else { "macos-arm64" }
+    match (std.os.target(), std.os.host_cpu()) {
+        (.Linux, .Aarch64) => "linux-arm64"
+        (.Linux, _) => "linux-x64"
+        _ => "macos-arm64"
+    }
 }
 
 @derive(std.Json)
