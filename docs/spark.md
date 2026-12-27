@@ -77,14 +77,17 @@ agree byte for byte on 3,000 random images and settings.
 ### Path tracing
 
 Upstream's Linux path tracer searches the scene for ray hits in a compute shader. This fork
-uses the GPU's ray tracing cores for that, through Vulkan ray queries.
+uses the GPU's ray tracing cores for that, through Vulkan ray queries. It also runs the path
+tracer's denoiser on the GPU instead of the CPU.
 
-| `celadon`, 1920x1080, 120 frames, NVENC | Shader search | Ray tracing cores |
-|---|---|---|
-| Render | 158 s | 39 s |
+| `celadon`, 1920x1080, 120 frames, NVENC | Render |
+|---|---|
+| Shader search, CPU denoiser | 158 s |
+| Ray tracing cores, CPU denoiser | 39 s |
+| Ray tracing cores, GPU denoiser | 25 s |
 
-The ten scenes of the repo's `trace_benchmark` run 1.4 to 6.4 times faster, with the same
-error against a shared 2,048-sample reference.
+With the ray tracing cores, the ten scenes of the repo's `trace_benchmark` run 1.4 to 6.4
+times faster, with the same error against a shared 2,048-sample reference.
 
 - **The picture is the same, the hashes aren't.** In two `celadon` stills, fewer than 0.1% of
   pixels differ from the shader's result, by at most 18 of 255 levels. Repeated renders
@@ -92,9 +95,16 @@ error against a shared 2,048-sample reference.
 - **Moving objects still use the shader.** wgpu has no hardware motion blur, so anything that
   moves or deforms while the shutter is open is searched the old way, and everything else
   on the ray tracing cores. A moving camera doesn't matter.
-- **To compare or rule it out,** set `BLOODSHOT_RAY_QUERY=0`. That gives the old search and the
-  old hashes. With `BLOODSHOT_GPU_INFO=1`, each `trace:` line ends in `rays=hardware` or
-  `rays=shader`.
+- **The denoiser gives the CPU's picture.** In the same two stills, about 20 of 2 million pixels
+  differ, each by 1 of 255 levels. It takes about 20 ms per 1080p frame instead of 170 ms, and
+  400 MB of memory. Set `BLOODSHOT_GPU_DENOISE=0` for the CPU version, which also takes over by
+  itself if the GPU one fails. The two are separate code, so a change to
+  [filter.c](../src/linux/trace/filter.c) also belongs in
+  [denoise.wgsl.inc](../src/linux/trace/gpu/denoise.wgsl.inc). A test compares them.
+- **To compare or rule out the ray tracing cores,** set `BLOODSHOT_RAY_QUERY=0`. With that and
+  `BLOODSHOT_GPU_DENOISE=0`, frame hashes match the ones from before both changes. With
+  `BLOODSHOT_GPU_INFO=1`, `trace:` lines say `rays=hardware` or `rays=shader`, and whether the
+  denoiser ran on the GPU.
 
 wgpu calls its ray queries experimental, and wgpu-native has no C functions for them. The
 patch adds five. If a scene's ray tracing structures can't be built, Bloodshot prints
@@ -120,11 +130,9 @@ typeface.
 
 ## Known limits
 
-- **The path tracer's denoiser runs on the CPU.** It takes about 170 ms per 1080p frame, or 40%
-  of the time left in `celadon`. Films with `denoise_passes: 0` skip it.
 - **Check path-traced glass by eye.** Most of the failing tests below cover glass, nested
   transparent objects and caustics in the Linux path tracer.
-- **`./scripts/bloodshot check` doesn't pass.** It stops at the test step with 2,385 of 2,412
+- **`./scripts/bloodshot check` doesn't pass.** It stops at the test step with 2,386 of 2,413
   tests passing. Unmodified upstream fails the same 27 tests on the same machine, plus two
   that pass here. Upstream's CI doesn't run these GPU tests on Linux.
 

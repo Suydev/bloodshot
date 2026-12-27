@@ -13,8 +13,8 @@
 > [!NOTE]
 > **`bloodshot-spark` is an unofficial fork of [anomalyco/bloodshot](https://github.com/anomalyco/bloodshot)
 > for the NVIDIA DGX Spark (GB10) and other arm64 Linux machines.** It fixes stale frames in
-> renders, path traces on the GPU's ray tracing cores, runs the 2D film grade on every CPU
-> core, and adds a one-command arm64 setup.
+> renders, path traces on the GPU's ray tracing cores and denoises there too, runs the 2D film
+> grade on every CPU core, and adds a one-command arm64 setup.
 > Start with [Bloodshot on a DGX Spark](docs/spark.md). The packaged installs below are
 > upstream's and don't include arm64 Linux.
 
