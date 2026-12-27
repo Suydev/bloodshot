@@ -406,9 +406,16 @@ uint64_t bloodshot_shader_apply_slice(uint8_t *data, uint64_t n, uint32_t w,
 uint64_t bs_stamps(uint8_t *data,uint64_t n,uint32_t w,uint32_t h,float scale,
                    const float *rect,uint64_t nr,uint32_t count,const float *plate) {
   diagnostic[0]=0;
-  if (!data || !w || !h || w > 8192 || h > 8192 || n < 4ull * w * h ||
-      count > 256 || nr < 16ull * count || (!rect && count))
+  if (!w || !h || w > 8192 || h > 8192) {
+    snprintf(diagnostic, sizeof diagnostic,
+             "ShaderStamp frame %ux%u is invalid (expected 1..8192 per axis)", w, h);
     return 0;
+  }
+  if (!data || n < 4ull * w * h || count > 256 || nr < 16ull * count || (!rect && count)) {
+    bs_err_set(diagnostic, sizeof diagnostic,
+               "ShaderStamp needs a w*h*4 BGRA frame and at most 256 complete stamps");
+    return 0;
+  }
   if (!(scale > 0) || !isfinite(scale)) {
     bs_err_set(diagnostic, sizeof diagnostic,
                "ShaderStamp scale must be a finite positive number");
