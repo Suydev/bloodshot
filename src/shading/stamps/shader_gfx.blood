@@ -59,13 +59,14 @@ inline float gfx_line(float d, float width) {
     return saturate(d + 0.5f + 0.5f*width) - saturate(d + 0.5f - 0.5f*width);
 }
 inline float gfx_sq(float x) { return x*x; }
-inline void gfx_write(device uchar4 &dst, float3 light, float cover) {
-    if (cover <= 0.0f && max(light.r, max(light.g, light.b)) < 0.0001f) return;
+// Returns the pixel instead of writing through a device reference, which Linux and Windows lack.
+inline uchar4 gfx_over(uchar4 dst, float3 light, float cover) {
+    if (cover <= 0.0f && max(light.r, max(light.g, light.b)) < 0.0001f) return dst;
     float4 d = float4(dst.bgra) / 255.0f;
     float3 c = bm_to_lin(d.rgb);
     c = saturate(c*(1.0f-cover) + light);
     float3 out = bm_to_srgb(c);
-    dst = uchar4(float4(out.bgr, mix(d.a, 1.0f, cover)) * 255.0f + 0.5f);
+    return uchar4(float4(out.bgr, mix(d.a, 1.0f, cover)) * 255.0f + 0.5f);
 }
 "
 
@@ -115,7 +116,7 @@ priv const ORB_MSL: str = "${GFX_MSL}kernel void orb_pass${GFX_BEGIN}
         light += body*base;
     }
     float cover = body + (1.0f-body)*shadow*edge;
-    gfx_write(img[index], light*gain, cover*saturate(gain));
+    img[index] = gfx_over(img[index], light*gain, cover*saturate(gain));
 }
 "
 
@@ -147,7 +148,7 @@ priv const COMET_MSL: str = "${GFX_MSL}kernel void comet_trail_pass${GFX_BEGIN}
     float3 light = tint*(ribbon*0.66f + sheath*0.54f*clamp(u.params[7], 0.0f, 4.0f));
     light += mix(tint, float3(1.0f), 0.32f)*filament*0.68f + hot*0.84f;
     float edge = 1.0f - smoothstep(0.80f, 1.0f, max(abs(p.x)/size.x, abs(p.y)/size.y)*2.0f);
-    gfx_write(img[index], gain*light*fall*edge, 0.0f);
+    img[index] = gfx_over(img[index], gain*light*fall*edge, 0.0f);
 }
 "
 
@@ -184,7 +185,7 @@ kernel void shockwave_pass${GFX_BEGIN}
     }
     float flash = smoothstep(0.0f, 0.025f, t)*gfx_sq(1.0f-t)*(1.0f+2.5f*t);
     float edge = 1.0f-smoothstep(0.90f, 1.0f, r/extent);
-    gfx_write(img[index], light*flash*edge*saturate(u.alpha), 0.0f);
+    img[index] = gfx_over(img[index], light*flash*edge*saturate(u.alpha), 0.0f);
 }
 "
 
@@ -212,7 +213,7 @@ priv const FLARE_MSL: str = "${GFX_MSL}kernel void anamorphic_flare_pass${GFX_BE
     float glint = gfx_line(min(star.x,star.y), 0.27f*radius)*exp(-0.33f*dist);
     light += mix(tint, float3(1.0f), 0.85f)*(1.8f*exp(-dist*dist) + glint);
     float edge = 1.0f-smoothstep(0.81f, 1.0f, max(abs(p.x)/size.x,abs(p.y)/size.y)*2.0f);
-    gfx_write(img[index], gain*light*edge, 0.0f);
+    img[index] = gfx_over(img[index], gain*light*edge, 0.0f);
 }
 "
 
