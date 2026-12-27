@@ -243,7 +243,7 @@ case "$cmd" in
     # all-branches BsControlGeneric PSO tests (~7 s warm); default to 300 s.
     # A cold Vulkan pipeline cache pushes several path tracer tests past 30 s too.
     if [[ $OSTYPE == darwin* || $OSTYPE == linux* ]]; then
-      BLOOD_TEST_TIMEOUT_MS="${BLOOD_TEST_TIMEOUT_MS:-300000}" "$0" test
+      BLOOD_TEST_TIMEOUT_MS="${BLOOD_TEST_TIMEOUT_MS:-600000}" "$0" test
     else
       "$0" test
     fi

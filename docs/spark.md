@@ -127,7 +127,7 @@ typeface.
 - `setup` stops with a clear message if Clang is older than 19, FFmpeg is older than 8.0, or
   `glslc` is missing. Before, you found out later from an unclear build or render error.
 - `./scripts/bloodshot frames` finds the arm64 ImageMagick headers.
-- `./scripts/bloodshot check` gives each test 300 seconds on Linux, as it does on macOS. On a
+- `./scripts/bloodshot check` gives each test 600 seconds on Linux, as it does on macOS. On a
   first run, compiling shaders pushed four tests past the old 30 second limit.
 - `bloodshot update` no longer offers the x86-64 build to an arm64 machine. There is no
   published arm64 Linux build, so update with `git pull` and rerun `setup`.
@@ -136,7 +136,7 @@ typeface.
 
 - **Check path-traced glass by eye.** Most of the failing tests below cover glass, nested
   transparent objects and caustics in the Linux path tracer.
-- **`./scripts/bloodshot check` doesn't pass.** It stops at the test step with 2,444 of 2,468
+- **`./scripts/bloodshot check` doesn't pass.** It stops at the test step with 2,465 of 2,489
   tests passing. All 24 failures also failed on the unmodified upstream version this fork
   started from, on the same machine. Upstream's CI doesn't run these GPU tests on Linux.
 
@@ -164,7 +164,7 @@ typeface.
   share a single copy of FFmpeg and wgpu-native.
   After pulling a change to `scripts/patches/`, run `./scripts/linux-arm64-setup.sh --force`
   there. An older copy still works, but may lack ray tracing.
-- **Newer upstream changes.** This fork includes upstream up to `e9572c0` (27 December 2026).
+- **Newer upstream changes.** This fork includes upstream up to `5a30ff6` (27 December 2026).
   For later ones, merge `dev` from `https://github.com/anomalyco/bloodshot`, then rerun
   `setup`.
 - **Your own FFmpeg.** Set `BLOODSHOT_FFMPEG_ROOT` to a prefix with `include/`, `lib/` and `bin/`.
