@@ -165,6 +165,7 @@ fn footprint(coord:vec2f,u:vec2f,v:vec2f,edge:vec3f,other:vec3f,ray:vec3f,
 struct Face {
     a:u32, b:u32, c:u32, delta:u32, pose0:Pose, p:vec3f,
     edge:vec3f, other:vec3f, normal:vec3f, g:vec3f, st:vec2f, u:vec2f, v:vec2f, radial:f32,
+    at:vec3f,
 }
 fn face(h:Hit,time:f32)->Face {
     let m=objects[h.id];
@@ -174,9 +175,14 @@ fn face(h:Hit,time:f32)->Face {
     let b=indexAt(h.index+1u);
     let c=indexAt(h.index+2u);
     let p=position(a,delta,time);
-    let edge=pose0.axis*(position(b,delta,time)-p);
-    let other=pose0.axis*(position(c,delta,time)-p);
+    let ab=position(b,delta,time)-p;
+    let ac=position(c,delta,time)-p;
+    let edge=pose0.axis*ab;
+    let other=pose0.axis*ac;
     let q=h.uv;
+    // Far from the lens, r.o+r.d*t rounds to more than offset() can clear, so
+    // the point comes from the triangle in its own frame, posed at this time.
+    let at=pose0.axis*(p+q.x*ab+q.y*ac)+pose0.origin;
     let na=normal(a,delta,time);
     let nb=normal(b,delta,time);
     let nc=normal(c,delta,time);
@@ -185,7 +191,7 @@ fn face(h:Hit,time:f32)->Face {
     var n=unit(pose0.dual*shade);
     if(dot(n,n)<.5) {n=g;}
     let st=vertexAt(a).b.zw;
-    return Face(a,b,c,delta,pose0,p,edge,other,n,g,st,vertexAt(b).b.zw-st,vertexAt(c).b.zw-st,length(shade));
+    return Face(a,b,c,delta,pose0,p,edge,other,n,g,st,vertexAt(b).b.zw-st,vertexAt(c).b.zw-st,length(shade),at);
 }
 fn faceAxes(f:Face,n:vec3f)->mat3x3f {
     let det=f.u.x*f.v.y-f.u.y*f.v.x;
@@ -209,7 +215,7 @@ fn surface(h:Hit,r:Ray,time:f32,width:f32,frame:mat3x3f,raster:bool,allowPom:boo
     let n=select(-surf.normal,surf.normal,front);
     let g=select(surf.g,-surf.g,dot(surf.g,r.d)>0.);
     let f=faceAxes(surf,n);
-    var s=Surface(r.o+r.d*h.t,f,f,g,m.base.xyz,m.emit.xyz,m.base.w,m.optic.y,m.emit.w,front,0.,1.,width,n,vec2f(1,0),vec2f(0));
+    var s=Surface(surf.at,f,f,g,m.base.xyz,m.emit.xyz,m.base.w,m.optic.y,m.emit.w,front,0.,1.,width,n,vec2f(1,0),vec2f(0));
     let painted=hasPaint && (m.span&BS_SPAN_PAINT)!=0u;
     var domain:Domain;
     var source:vec3f;

@@ -187,6 +187,8 @@ static inline float normal_variance(float nlen,float strength,float aa) {
   // The last term is the length lost to 16-bit rounding of a unit normal.
   return 2.f*aa*sq(strength)*hi(0.f,(1.f-nlen)/hi(nlen,.05f)-3.e-5f);
 }
+// Far from the lens, r.o+r.d*t rounds to more than offset() can clear, so the
+// point comes from the triangle in its own frame, posed at this shutter time.
 Surface pt_surface_yarn(const World *w,Hit h,Ray r,float time,float width,Axes frame,bool raster,bool allow_pom,float yarn) {
   (void)yarn;
   const Object *o=w->objects+h.id;
@@ -197,8 +199,8 @@ Surface pt_surface_yarn(const World *w,Hit h,Ray r,float time,float width,Axes f
     V g=dot(t->g,r.d)>0 ? -t->g : t->g;
     Axes ff=front ? t->front : t->back;
     const BsMatExt *fext=(o->ext && (o->ext->sheer || o->ext->fiber_tt)) ? o->ext : NULL;
-    return (Surface){ff,ff,r.o+r.d*h.t,t->a+h.u*t->ab+h.v*t->ac,
-      g,clip(m->base.xyz),m->emit.xyz,m->base.w,m->optic.y,0.f,m->emit.w,0,1.f,width,front,
+    V local=t->a+h.u*t->ab+h.v*t->ac;
+    return (Surface){ff,ff,point(o->open,local),local,g,clip(m->base.xyz),m->emit.xyz,m->base.w,m->optic.y,0.f,m->emit.w,0,1.f,width,front,
       front ? t->front.z : t->back.z,{1,0},{0,0},0.f,0.f,0.f,rgb(1.f),m->finish.x,NULL,fext,{0}};
   }
   Face hit=face(w,h,time);
@@ -213,7 +215,8 @@ Surface pt_surface_yarn(const World *w,Hit h,Ray r,float time,float width,Axes f
   if (o->canopy) t.st.y=.5f;
   V2 st=t.st+h.u*t.u+h.v*t.v;
   Axes f=tangent(n,t.tx,t.ty);
-  Surface s={f,f,r.o+r.d*h.t,t.a+h.u*t.ab+h.v*t.ac,g,m->base.xyz,m->emit.xyz,m->base.w,m->optic.y,0.f,m->emit.w,0,1.f,width,front,n,
+  V local=t.a+h.u*t.ab+h.v*t.ac;
+  Surface s={f,f,point(pose,local),local,g,m->base.xyz,m->emit.xyz,m->base.w,m->optic.y,0.f,m->emit.w,0,1.f,width,front,n,
       {1,0},{0,0},0.f,0.f,m->base.w,rgb(1.f),m->finish.x,NULL,NULL,{0}};
   Domain d={};
   float paint_dr=0.f,paint_dm=0.f;
