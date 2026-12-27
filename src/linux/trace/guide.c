@@ -47,7 +47,13 @@ static void lighting(const World *w,const Surface *s,const Material *m,V view,Ec
   V p=offset(s->p,s->geometric);
   float choose=(1+w->env_p)*.5f;
   Source center=pt_propose(w,p,.5f,.5f,choose,false);
-  if (center.pdf>0 && dot(s->frame.z,center.direction)>0)
+  // A translucent sheet is also lit from behind, so look from that side.
+  bool behind=l.through>0 && dot(s->frame.z,center.direction)<0;
+  if (behind) {
+    p=offset(s->p,-s->geometric);
+    center=pt_propose(w,p,.5f,.5f,choose,false);
+  }
+  if (center.pdf>0 && (behind || dot(s->frame.z,center.direction)>0))
     b->visibility=lum(pt_visibility_from(w,p,center.direction,center.length,.5f,0,center.ignore));
   if (center.delta && w->light_count==1) return;
   // Gauss-Legendre on the area light, stratified emitter selection. This
