@@ -323,7 +323,9 @@ impl Painter for GeneratorProof {
 
 test "project generator: Metal moves a translucent rounded fill and a centered UTF-8 run together at 1x" {
     provide { ui.WindowHost, Host, TextHost } {
-        let title = std.json.decode<ProjectGenerator>("{\"kind\":\"text\",\"rgb\":16777215,\"alpha\":1.0,\"text\":\"Café 東京\",\"size\":48.0,\"face\":\"bold\",\"align\":\"center\",\"valign\":\"center\"}")?
+        // Off macOS, pkg/ui falls back only to DejaVu Sans or Noto Sans, which have no CJK glyphs.
+        let words = if std.os.target_os() == 1u8 { "Café 東京" } else { "Café Łódź" }
+        let title = std.json.decode<ProjectGenerator>("{\"kind\":\"text\",\"rgb\":16777215,\"alpha\":1.0,\"text\":\"${words}\",\"size\":48.0,\"face\":\"bold\",\"align\":\"center\",\"valign\":\"center\"}")?
         let card = std.json.decode<ProjectGenerator>("{\"kind\":\"solid\",\"rgb\":16724838,\"alpha\":0.5019607843137255,\"radius\":24.0}")?
         let metrics = title.measure_text(0)?
         let origin = 200.0 - 0.5 * metrics.advance
