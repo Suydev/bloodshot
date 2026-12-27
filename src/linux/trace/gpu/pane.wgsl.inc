@@ -31,13 +31,18 @@ fn visibility(r:Ray,dist:f32,time:f32)->vec3f {
 fn visibilityFrom(r:Ray,dist:f32,time:f32,first:f32,skip:u32)->vec3f {
     return visibilitySkipped(r,dist,time,first,skip).xyz;
 }
+// As pt_clear_shadows(): sampled lights shine straight through clear glass, and
+// the matching paths must not count that light again.
+fn clearShadows()->bool {
+    return hasGlass && cam.quality.z>0. && cam.history.y==0. && cam.limits.x>0. && cam.reuse.z==0. && cam.quality.y>=4.;
+}
 // W is 1 when the ray stepped through an ignored shadow_group caster, else 0.
 fn visibilitySkipped(r:Ray,dist:f32,time:f32,first:f32,skip:u32)->vec4f {
     let end=dist*(1.-1./262144.);
     var start=first;var trans=vec3f(1);var skipped=0.;
     var solidInst=none;var solidEntry=0.;var transHits=0u;
     // A casing or transparent pane may hide a nearer opaque caster.
-    let clearShadow=hasGlass && cam.quality.z>0. && cam.history.y==0. && cam.limits.x>0. && cam.reuse.z==0. && cam.quality.y>=4.;
+    let clearShadow=clearShadows();
     let mask=select(2u,nearestShadow,skip!=0u || clearShadow || (hasPane && cam.panes!=0u));
     for(var k=0u;k<32u;k++) {
         let h=traverse(r,time,mask,start,end);

@@ -144,6 +144,32 @@ static void trace_photon(Focus *f,unsigned id,unsigned key,float time,float spre
       if (through && !inside) connect(f,h,&s,-ray.d,time,key,flux,lambda>0.f);
       return;
     }
+    // pt_visibility already carries light straight through these.
+    bool seen=m->finish.w==-4 || m->finish.w==-6 ||
+        (m->finish.w==0 && ((uint32_t)m->origin.w&BS_DRAW_TRANSPARENT_SHADOWS_BIT));
+    if (m->finish.w==0 && m->media.w>0) {
+      // Both faces and every internal return in one event, as for a camera path.
+      float ct,ci=sat(fabsf(dot(s.frame.z,ray.d)));
+      V R=rgb(fresnel(ci,1/m->medium.w,&ct));
+      if (m->film.x>0) R=pt_film(m,ci);
+      R*=sat(m->surface.z);
+      V T=exp3(-m->medium.xyz*(m->media.w/hi(ct,.1f)));
+      V denom=vmax(rgb(1)-R*R*(T*T),rgb(1.e-6f));
+      V back=R+(1-R)*(1-R)*R*(T*T)/denom,pass=(1-R)*(1-R)*T/denom;
+      float rr=peak(back),tt=peak(pass),both=rr+tt;
+      if (!inside) flux*=m->lamp.w;
+      if (both<=1.e-12f) return;
+      if (rr>0 && (tt<=0 || uniform(key+depth*0x27d4eb2du+31)*both<rr)) {
+        flux*=back/rr*both;
+        ray=(Ray){offset(s.p,s.geometric),reflect(ray.d,s.frame.z)};
+        through=true;
+      } else {
+        flux*=pass/tt*both;
+        ray=(Ray){offset(s.p,-s.geometric),ray.d};
+        through|=!seen;
+      }
+      continue;
+    }
     if (lambda==0.f && m->optic.z>0) {
       if (lane==0) *spectrum=photon_spectrum(id,f->source,key);
       lambda=spectrum->lambda[lane];
@@ -160,7 +186,7 @@ static void trace_photon(Focus *f,unsigned id,unsigned key,float time,float spre
     else {
       flux*=(1-loss)*(s.front ? m->lamp.w : 1);
       ray=(Ray){offset(s.p,-s.geometric),unit(eta*ray.d+(eta*ci-ct)*s.frame.z)};
-      through=true;
+      through|=!seen;
       inside=w->nested_prio ? pt_medium_step(w->objects,&media,(int32_t)h.id,prio,s.front)
                             : (s.front ? m : NULL);
     }

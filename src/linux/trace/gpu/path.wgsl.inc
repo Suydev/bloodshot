@@ -33,6 +33,8 @@ fn path(lens0:Lens,p:vec2u,n:Net,time:f32,count:u32)->Sample {
     var weight=vec3f(1);
     var lastGloss=vec3f(0);
     var pdf=0.;
+    var walked=0.;
+    var crossed=0u;
     var fireShare=vec3f(1);
     var spread=2.*lens0.slope/f32(cam.size.y);
     var width=0.;
@@ -47,7 +49,7 @@ fn path(lens0:Lens,p:vec2u,n:Net,time:f32,count:u32)->Sample {
     var fogPath=true;
     var fogDist=0.;
     var fogOp=0.;
-    let maxDepth=u32(cam.quality.y);
+    var maxDepth=u32(cam.quality.y);
     for(var depth=0u;depth<=maxDepth;depth++) {
         let terminal=depth==maxDepth;
         let key=depth*12u;
@@ -172,15 +174,17 @@ fn path(lens0:Lens,p:vec2u,n:Net,time:f32,count:u32)->Sample {
         if(m.finish.w>0. || (!terminal && m.medium.w<=1. && m.pbr.y==0. && peak(m.emit.xyz)>0.)) {
             // The forward pass owns E→opaque→glass→tagged spot.
             if(receiver && caustic && inside==none &&
-               ((m.finish.w==5. && m.lamp.z>0. && cam.reuse.z>0.) ||
-                (hasGlass && cam.quality.z>0. && cam.history.y==0. && cam.limits.x>0. &&
-                 cam.reuse.z==0. && cam.quality.y>=4.))) {break;}
+               ((m.finish.w==5. && m.lamp.z>0. && cam.reuse.z>0.) || clearShadows())) {break;}
             var k=1.;
+            // The light was proposed from the launch point, on the near side of
+            // any thin wall crossed since.
+            let launch=Ray(r.o-r.d*walked,r.d);
             if(pdf>0. && m.finish.w>0. && m.finish.w!=4.) {
-                k=balance(pdf,panelPdf(hit.id,r.d,hit.t)*portalDensity(m,r,hit.t));
+                let dist=hit.t+walked;
+                k=balance(pdf,panelPdf(hit.id,r.d,dist)*portalDensity(m,launch,dist));
             }
             if(hasStar && m.finish.w==4.) {
-                let omega=tau*cap(m,m.offset.xyz-r.o);
+                let omega=tau*cap(m,m.offset.xyz-launch.o);
                 if(pdf>0.) {k=balance(pdf,(1.-cam.envP)*m.ny.w/max(1.e-20,omega));}
                 if(depth==0u) {k*=m.base.x;}
                 let ct=coronaT(m,r,hit.t,hash32(n.seed+n.sample*53u+key)+4u);
@@ -263,54 +267,40 @@ fn path(lens0:Lens,p:vec2u,n:Net,time:f32,count:u32)->Sample {
         }
         let bounce=reflectionMask(m.closeY.w);
         if(glass) {
-            if(m.finish.w==0. && m.media.w>0.) {
-                let eta=1./m.medium.w;
-                let ci=saturate(abs(dot(r.d,s.axes[2])));
-                let ctRaw=sqrt(saturate(1.-eta*eta*(1.-ci*ci)));
-                let R=dielectric(ci,eta,ctRaw)*saturate(m.surface.z);
-                let ct=max(ctRaw,.1);
-                let T=exp(-m.medium.xyz*(m.media.w/ct));
-                let denom=max(vec3f(1.)-(R*R)*(T*T),vec3f(1.e-6));
-                let oneM=1.-R;
-                let rSlab=vec3f(R)+(oneM*oneM*R)*(T*T)/denom;
-                let tSlab=(oneM*oneM)*T/denom;
-                let prob=select(0.,clamp(peak(rSlab)/max(peak(rSlab)+peak(tSlab),1.e-6),.05,.95),peak(rSlab)>0.);
-                let transmit=draw(n,key+7u)>=prob;
-                var d=r.d;
-                if(transmit) {
-                    weight*=tSlab/(1.-prob);
-                    caustic=true;
-                } else {
-                    weight*=rSlab/prob;
-                    d=reflect(r.d,s.axes[2]);
-                    mask=bounce;
-                    lastGloss=vec3f(1);
-                    receiver=false;
-                }
-                r=Ray(offset(s.point,select(s.geometric,-s.geometric,transmit)),d);
-                pdf=0.;
-                continue;
-            }
+            let thin=m.finish.w==0. && m.media.w>0.;
             var ior=m.medium.w;
-            let spectral=m.optic.z>0. && lambda==0.;
+            let spectral=!thin && m.optic.z>0. && lambda==0.;
             let band=(n.sample+hash32(n.seed+31u)%3u)%3u;
-            if(m.optic.z>0.) {
+            if(!thin && m.optic.z>0.) {
                 if(spectral) {
                     let u=number(hash32(n.seed+47u*(n.sample/3u)));
                     lambda=select(select(.425+.085*u,.510+.090*u,band==1u),.600+.070*u,band==0u);
                 }
                 ior+=m.optic.z*(1./sq(lambda)-1./sq(.5876));
             }
-            let eta=select(ior,1./ior,s.front);
-            let ci=saturate(-dot(s.axes[2],r.d));
+            let eta=select(ior,1./ior,s.front || thin);
+            let mu=-dot(s.axes[2],r.d);
+            let ci=saturate(select(mu,abs(mu),thin));
             let ct=sqrt(saturate(1.-eta*eta*(1.-ci*ci)));
             let bare=dielectric(ci,eta,ct);
             var rho=vec3f(bare);
-            if(ct>0. && m.film.x>0.) {rho=reflectance(hit.id,select(ct,ci,s.front));}
-            let f=(rho.x+rho.y+rho.z)/3.;
+            if(ct>0. && m.film.x>0.) {rho=reflectance(hit.id,select(ct,ci,s.front || thin));}
+            var tran=1.-rho;
+            var chance=(rho.x+rho.y+rho.z)/3.;
+            var look=ct>0.;
+            if(thin) {
+                // Both faces and every internal return in one event. Photons own
+                // the mirrored lamps that a receiver sees.
+                let R=rho*saturate(m.surface.z);
+                let T=exp(-m.medium.xyz*(m.media.w/max(ct,.1)));
+                let denom=max(1.-R*R*(T*T),vec3f(1.e-6));
+                rho=R+(1.-R)*(1.-R)*R*(T*T)/denom;
+                tran=(1.-R)*(1.-R)*T/denom;
+                chance=select(0.,clamp(peak(rho)/max(peak(rho)+peak(tran),1.e-6),.05,.95),peak(rho)>1.e-7);
+                look=chance>0. && !(receiver && cam.reuse.z>0.);
+            }
             var d=reflect(r.d,s.axes[2]);
-            var chance=f;
-            if(ct>0. && inside==none && depth+1u<maxDepth && depth<4u) {
+            if(look && inside==none && depth+1u<maxDepth && depth<4u) {
                 let q=offset(s.point,s.geometric);
                 let light=glint(Ray(q,d),time,n,depth,bounce,width,spread);
                 if(light.w!=0.) {
@@ -318,9 +308,30 @@ fn path(lens0:Lens,p:vec2u,n:Net,time:f32,count:u32)->Sample {
                     chance=0.;
                 }
             }
-            let transmit=ct>0. && draw(n,key+7u)>=chance;
+            let transmit=(ct>0. || thin) && draw(n,key+7u)>=chance;
+            if(thin) {
+                if(transmit) {
+                    weight*=tran/(1.-chance);
+                    // If shadow rays see through this wall too, keep the last pdf so
+                    // both estimates share the light. Otherwise this path carries it.
+                    let seen=(u32(m.offset.w)&512u)!=0u || (m.optic.z==0. && clearShadows());
+                    if(!seen) {caustic=caustic || receiver;}
+                    if(seen && pdf>0.) {walked+=hit.t;} else {pdf=0.;}
+                    // A wall has no inside, so passing one is not a bounce.
+                    if(crossed<16u) {crossed++;maxDepth++;}
+                    r=Ray(offset(s.point,-s.geometric),r.d);
+                } else {
+                    weight*=rho/chance;
+                    if(cam.reuse.z>0.) {caustic=caustic || receiver;} else {receiver=false;}
+                    mask=bounce;
+                    lastGloss=vec3f(1);
+                    pdf=0.;
+                    r=Ray(offset(s.point,s.geometric),d);
+                }
+                continue;
+            }
             if(transmit) {
-                weight*=(1.-rho)/(1.-chance);
+                weight*=tran/(1.-chance);
                 d=unit(eta*r.d+(eta*ci-ct)*s.axes[2]);
                 if(spectral) {
                     var hero=vec3f(0);
@@ -435,6 +446,7 @@ fn path(lens0:Lens,p:vec2u,n:Net,time:f32,count:u32)->Sample {
         if(back && !l.fiber && (l.through==0. || z<l.ps+l.pc)) {break;}
         var f=evaluate(l,d,s.axes);
         pdf=f.pdf;
+        walked=0.;
         if(!(pdf>1.e-9)) {break;}
         if(probeW>0.) {f.matte*=1.-probeW;}
         if(hasFire) {fireShare=fireCone(l,s,-r.d,d)*f.spec/max(vec3f(1.e-12),f.matte+f.spec);}

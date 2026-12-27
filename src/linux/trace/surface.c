@@ -78,7 +78,8 @@ static bool eligible(const World *w,const Object *o) {
 }
 void pt_specialize(World *w) {
   pt_packs(w);
-  w->softboxes=w->light_count && !w->panes && !w->dome && !w->fire && !haze(w->c);
+  // The shortcut treats every caster as solid, so it cannot see a light through glass.
+  w->softboxes=w->light_count && !w->panes && !w->dome && !w->fire && !haze(w->c) && !pt_clear_shadows(w);
   for (unsigned i=0;i<w->light_count;i++) {
     const Material *m=&w->objects[w->lights[i]].m;
     if (m->finish.w>2 || pt_lamp_ignore(m)) w->softboxes=false;

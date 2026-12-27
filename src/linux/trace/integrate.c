@@ -126,15 +126,14 @@ static inline __attribute__((always_inline)) V path(
     if (m->finish.w>0 || (!terminal && m->medium.w<=1 && !m->pbr.y && peak(m->emit.xyz)>0)) {
       // The explicit forward estimator owns E→opaque→transmission(s)→spot.
       if (receiver && caustic && !inside && ((m->finish.w==BS_DRAW_SPOT && m->lamp.z && c[BS_CAM_PHOTONS]) ||
-          (w->glass && !w->dispersion && c[BS_CAM_DENOISE_PASSES]>0 && c[BS_CAM_HISTORY_COUNT]==0 &&
-          c[BS_CAM_FIREFLY_LIMIT]>0 && c[BS_CAM_PHOTONS]==0 && c[BS_CAM_BOUNCES]>=4))) break;
+          pt_clear_shadows(w))) break;
       float ratio=1;
       if (pdf>0 && m->finish.w>0 && m->finish.w!=4) {
         Ray lr=last_dist>0.f ? (Ray){r.o-r.d*last_dist,r.d} : r;
         ratio=mis(pdf,pt_light_pdf(w,o,lr,last_dist>0.f ? h.t+last_dist : h.t,last_lt_pos,last_lt_n));
       }
       if (m->finish.w==4) {
-        float omega=TAU*cap_height(m,m->origin.xyz-r.o);
+        float omega=TAU*cap_height(m,m->origin.xyz-(pdf>0 ? r.o-r.d*last_dist : r.o));
         if (pdf>0) ratio=mis(pdf,(1-w->env_p)*o->pmf/hi(1.e-20f,omega));
         if (!depth) ratio*=m->base.x;
         float ct=pt_coronal_T(m,r,h.t,hash32(n.seed+n.sample*53+key)+4);
@@ -245,6 +244,13 @@ static inline __attribute__((always_inline)) V path(
     // A transmission keeps the incoming mask, including on the way out.
     uint32_t bounce=reflection_mask(m);
     if (glass) {
+      if (m->finish.w==0 && m->media.w>0) {
+        // A wall has no inside, so passing one is not a bounce.
+        if (pt_step_thin(w,o,&s,hit_eb,eff_ior,h.t,time,n,key,depth,limit,bounce,inside!=NULL,width,spread,
+                         &r,&weight,&sum,&mask,&last_gloss,&receiver,&caustic,&pdf,&last_dist) &&
+            thin_cross<16u) { ++thin_cross; ++limit; }
+        continue;
+      }
       if (!pt_step_glass(w,o,&s,h.id,hit_prio,hit_eb,eff_ior,time,n,key,depth,limit,bounce,
                          width,fg,&media,&inside,&r,&weight,&sum,&lambda,&spread,&min_alpha,
                          &mask,&last_gloss,&receiver,&caustic,&pdf))
