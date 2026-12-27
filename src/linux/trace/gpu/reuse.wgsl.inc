@@ -59,6 +59,8 @@ fn direct(s:Surface,l:Closure,n:Net,key:u32,time:f32,last:bool,p:vec2u,dist:f32)
     // Finite total mass for the frozen fields, even with adaptive SPP.
     let roundId=max(0.,f32(n.sample/max(1u,cam.diFields))-1.)*.5;
     let mass=1./(1.+roundId*roundId);
+    // One slot stands for all the candidates it was drawn from. Fade that too.
+    let share=mass*(1.+(cam.reuse.x-1.)*mass);
     let k=hash32(n.seed+n.sample*2039u+0x3701f5cdu);
     for(var j=0u;j<=select(0u,u32(cam.reuse.y)+1u,reuse);j++) {
         var u=fresh;
@@ -75,10 +77,10 @@ fn direct(s:Surface,l:Closure,n:Net,key:u32,time:f32,last:bool,p:vec2u,dist:f32)
             let coord=aux[ix];let geo=aux[ix+1u];
             if(coord.w<=0. || (bitcast<u32>(geo.w)&supportMask)!=code ||
                abs(geo.w-dist)>.075*dist || dot(geo.xyz,s.axes[2])<.91) {continue;}
-            u=coord.xyz;factor=coord.w*mass;
+            u=coord.xyz;factor=coord.w*share;
             // Same partition evaluated at the fresh point and the donor's.
             normal=geo.xyz;
-            if(!l.fiber && l.through==0. && dot(normal,independent.d)<=0.) {extra+=mass;}
+            if(!l.fiber && l.through==0. && dot(normal,independent.d)<=0.) {extra+=share;}
         }
         let item=candidate(s,l,u,last);
         if(!reuse) {pick=item;break;}
@@ -88,7 +90,7 @@ fn direct(s:Surface,l:Closure,n:Net,key:u32,time:f32,last:bool,p:vec2u,dist:f32)
         let w=factor*t;
         sum+=w;
         if(j==0u || random01(k+31u*j)*sum<w) {pick=item;selected=t;}
-        count+=select(1.,mass,j>0u);
+        count+=select(1.,share,j>0u);
     }
     var scale=1.;
     if(reuse) {
