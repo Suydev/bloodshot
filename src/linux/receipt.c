@@ -53,12 +53,14 @@ static void sha256_block(uint32_t s[8], const uint8_t b[64]) {
   s[7] += h;
 }
 
+// Both accelerated paths hash the *same* canonical bytes as the portable one.
 #if defined(__x86_64__) && (!defined(_WIN32) || defined(__clang__))
+#define BS_SHA_ACCEL 1
 #if defined(_WIN32)
 #include <intrin.h>
 #include <immintrin.h>
 
-static bool has_sha_ni(void) {
+static bool has_sha_accel(void) {
   int r[4] = {0};
   __cpuidex(r, 0, 0);
   if ((unsigned)r[0] < 7u) return false;
@@ -71,16 +73,15 @@ static bool has_sha_ni(void) {
 #include <cpuid.h>
 #include <immintrin.h>
 
-static bool has_sha_ni(void) {
+static bool has_sha_accel(void) {
   unsigned a = 0, b = 0, c = 0, d = 0;
   return __get_cpuid(1, &a, &b, &c, &d) && (c & bit_SSSE3) &&
          __get_cpuid_count(7, 0, &a, &b, &c, &d) && (b & bit_SHA);
 }
 #endif
 
-// Hash the *same* canonical bytes as the portable path. SHA256RNDS2 takes
-// ABEF and CDGH in descending lane order. After two rounds the old ABEF
-// becomes the new CDGH; exchange roles again for rounds 3 and 4.
+// SHA256RNDS2 takes ABEF and CDGH in descending lane order. After two rounds
+// the old ABEF becomes the new CDGH; exchange roles again for rounds 3 and 4.
 __attribute__((target("sha,ssse3")))
 static void sha_blocks(uint32_t s[8], const uint8_t *p, size_t bytes) {
   __m128i a = _mm_set_epi32(s[0],s[1],s[4],s[5]);
@@ -121,6 +122,38 @@ static void sha_blocks(uint32_t s[8], const uint8_t *p, size_t bytes) {
   s[6]=v[1];
   s[7]=v[0];
 }
+#elif defined(__aarch64__) && defined(__linux__)
+#define BS_SHA_ACCEL 1
+#include <arm_neon.h>
+#include <asm/hwcap.h>
+#include <sys/auxv.h>
+
+static bool has_sha_accel(void) { return (getauxval(AT_HWCAP) & HWCAP_SHA2) != 0; }
+
+// The Armv8 instructions keep ABCD and EFGH in memory order and run four rounds each.
+__attribute__((target("sha2")))
+static void sha_blocks(uint32_t s[8], const uint8_t *p, size_t bytes) {
+  uint32x4_t a = vld1q_u32(s), e = vld1q_u32(s + 4);
+  for (size_t start = 0; start < bytes; start += 64) {
+    uint32x4_t a0 = a, e0 = e, words[4];
+    for (int i = 0; i < 4; ++i)
+      words[i] = vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(p + start + 16 * i)));
+    #pragma clang loop unroll(full)
+    for (int t = 0; t < 16; ++t) {
+      int i = t & 3;
+      if (t >= 4)
+        words[i] = vsha256su1q_u32(vsha256su0q_u32(words[i], words[(i + 1) & 3]),
+                                   words[(i + 2) & 3], words[(i + 3) & 3]);
+      uint32x4_t w = vaddq_u32(words[i], vld1q_u32(K256 + 4 * t)), abcd = a;
+      a = vsha256hq_u32(a, e, w);
+      e = vsha256h2q_u32(e, abcd, w);
+    }
+    a = vaddq_u32(a, a0);
+    e = vaddq_u32(e, e0);
+  }
+  vst1q_u32(s, a);
+  vst1q_u32(s + 4, e);
+}
 #endif
 
 void bs_linux_sha256_hex(const void *data, size_t len, char hex[65]) {
@@ -128,8 +161,8 @@ void bs_linux_sha256_hex(const void *data, size_t len, char hex[65]) {
                    0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};
   const uint8_t *p = (const uint8_t *)data;
   size_t full = len & ~(size_t)63;
-#if defined(__x86_64__) && (!defined(_WIN32) || defined(__clang__))
-  if (has_sha_ni())
+#ifdef BS_SHA_ACCEL
+  if (has_sha_accel())
     sha_blocks(s, p, full);
   else
 #endif
