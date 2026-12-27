@@ -91,14 +91,11 @@ uint64_t bloodshot_pathtrace_linear_spheres(
     const uint32_t *sp_ext, uint64_t nsp_e,
     const uint32_t *sp_spans, uint64_t nsp_s, const float *sp_mats, uint64_t nsp_m,
     uint32_t w, uint32_t h, float *out, uint64_t len) {
-  if ((nsp_f > 0u && !spheres) || (nsp_e > 0u && !sp_ext) ||
-      (nsp_s > 0u && !sp_spans) || (nsp_m > 0u && !sp_mats) ||
-      (nsp_f % 4u) != 0u || (nsp_s % 2u) != 0u || nsp_s / 2u > UINT64_MAX / 104u ||
-      nsp_m != (nsp_s / 2u) * 104u ||
-      (nsp_e != 0u && (nsp_f / 4u > UINT64_MAX / 12u ||
-       (nsp_e != (nsp_f / 4u) * 4u && nsp_e != (nsp_f / 4u) * 8u && nsp_e != (nsp_f / 4u) * 12u))))
-    return fail("invalid Scene3D sphere cloud slices");
-  return bloodshot_pathtrace_control(v, nv, i, ni, s, ns, maps, nm, p, np, w, h, 0, out, len);
+  const char *se = pt_spheres_pending(spheres, nsp_f, sp_ext, nsp_e, sp_spans, nsp_s, sp_mats, nsp_m);
+  if (se) return fail(se);
+  uint64_t ok = bloodshot_pathtrace_control(v, nv, i, ni, s, ns, maps, nm, p, np, w, h, 0, out, len);
+  pt_spheres_clear_pending();
+  return ok;
 }
 uint64_t bloodshot_pathtrace_linear_mat_ext(
     const float *v, uint64_t nv, const uint32_t *i, uint64_t ni,
@@ -119,9 +116,11 @@ uint64_t bloodshot_pathtrace_linear_mediums(
     const uint32_t *ext_of_draw, uint64_t ndraws,
     const uint32_t *mediums, uint64_t nmed,
     uint32_t w, uint32_t h, float *out, uint64_t len) {
-  if ((nmed > 0u && !mediums) || (nmed % BS_MEDIUM_WORDS) != 0u)
-    return fail("invalid Scene3D MatExt/Medium3D slices");
-  return bloodshot_pathtrace_linear_mat_ext(v, nv, i, ni, s, ns, maps, nm, p, np, exts, nexts, ext_of_draw, ndraws, w, h, out, len);
+  const char *mde = pt_mediums_pending(mediums, nmed);
+  if (mde) return fail(mde);
+  uint64_t ok = bloodshot_pathtrace_linear_mat_ext(v, nv, i, ni, s, ns, maps, nm, p, np, exts, nexts, ext_of_draw, ndraws, w, h, out, len);
+  pt_mediums_clear_pending();
+  return ok;
 }
 uint64_t bloodshot_pathtrace_chart(const float *c, uint64_t nc, float *out, uint64_t n) {
   frame.error[0] = 0;

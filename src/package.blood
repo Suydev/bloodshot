@@ -47,12 +47,14 @@ Package {
                 "linux/trace/light.c",
                 "linux/trace/maps.c",
                 "linux/trace/mat_ext.c",
+                "linux/trace/medium.c",
                 "linux/trace/pane.c",
                 "linux/trace/photon.c",
                 "linux/trace/reservoir.c",
                 "linux/trace/sampling.c",
                 "linux/trace/scene.c",
                 "linux/trace/shafts.c",
+                "linux/trace/spheres.c",
                 "linux/trace/stellar.c",
                 "linux/trace/surface.c"
             ]
@@ -108,12 +110,14 @@ Package {
                         "linux/trace/light.c",
                         "linux/trace/maps.c",
                         "linux/trace/mat_ext.c",
+                        "linux/trace/medium.c",
                         "linux/trace/pane.c",
                         "linux/trace/photon.c",
                         "linux/trace/reservoir.c",
                         "linux/trace/sampling.c",
                         "linux/trace/scene.c",
                         "linux/trace/shafts.c",
+                        "linux/trace/spheres.c",
                         "linux/trace/stellar.c",
                         "linux/trace/surface.c"]
             c_flags: ["-std=c23", "-Wall", "-Wextra", "-Werror", "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX", "-DUNICODE", "-D_UNICODE", "-D_CRT_SECURE_NO_WARNINGS"]
@@ -217,6 +221,7 @@ Package {
                 "mac/pathtrace_light_mac.m",
                 "mac/pathtrace_studio_mac.m",
                 "mac/pathtrace_material_mac.m",
+                "mac/pathtrace_medium_mac.m",
                 "mac/pathtrace_corona_mac.m",
                 "mac/pathtrace_resolve_mac.m",
                 "mac/pathtrace_oidn_mac.m",
@@ -270,7 +275,7 @@ Package {
         Batch { name: "core", include: ["src/core/*.blood", "src/core/math/*.blood", "src/core/anim/*.blood", "src/core/color/*.blood", "src/core/noise/*.blood", "src/core/space/*.blood", "src/geometry/mesh/*.blood", "src/geometry/io/*.blood", "src/geometry/sdf/*.blood", "src/shading/materials/*.blood", "src/shading/texture/*.blood", "src/shading/grade/*.blood", "src/shading/stamps/*.blood", "src/scene/*.blood", "src/scene/assembly/*.blood", "src/scene/camera/*.blood", "src/character/rig/*.blood", "src/character/solve/*.blood", "src/character/motion/*.blood", "src/character/mesh/*.blood", "src/character/eval/*.blood", "src/sim/fracture/*.blood", "src/sim/pyro/*.blood", "src/sim/organic/*.blood", "src/stage/layer/*.blood"] }
         Batch { name: "scene", include: ["src/sim/*.blood", "src/sim/fluid/*.blood", "src/sim/liquid/*.blood", "src/sim/waves/*.blood", "src/sim/mpm/*.blood", "src/sim/river/*.blood", "src/sim/particles/*.blood", "src/sim/rigid/*.blood", "src/sim/deform/*.blood", "src/sim/xpbd/*.blood", "src/stage/*.blood", "src/stage/camera/*.blood", "src/stage/text/*.blood", "src/stage/shape/*.blood", "src/stage/effects/*.blood", "src/stage/transitions/*.blood", "src/stage/kit/*.blood", "src/stage/comp/*.blood", "src/stage/tracking/*.blood", "src/audio/*.blood", "src/edit/*.blood"] }
         Batch { name: "verify", include: ["src/verify/*.blood", "src/verify/measure/*.blood", "src/verify/picture/*.blood", "src/verify/audio/*.blood", "src/verify/scene/*.blood"] }
-        Batch { name: "host", include: ["src/host/ffi/*.blood", "src/host/capture/*.blood", "src/host/encode/*.blood", "src/host/io/*.blood", "src/host/viewer/*.blood", "src/host/commands/*.blood", "src/host/measure/*.blood", "src/host/qa/*.blood", "src/host/character/*.blood", "src/host/tracking/*.blood", "src/host/tests/*.blood", "src/project/doc/*.blood", "src/project/schema/*.blood", "src/project/ops/*.blood", "src/project/render/*.blood", "src/project/media/*.blood", "src/project/text/*.blood", "src/project/tracking/*.blood", "src/project/cleanup/*.blood", "src/project/host/*.blood", "src/project/cli/*.blood"] }
+        Batch { name: "host", include: ["src/host/ffi/*.blood", "src/host/capture/*.blood", "src/host/encode/*.blood", "src/host/io/*.blood", "src/host/viewer/*.blood", "src/host/commands/*.blood", "src/host/measure/*.blood", "src/host/qa/*.blood", "src/host/character/*.blood", "src/host/tracking/*.blood", "src/host/tests/*.blood", "src/project/doc/*.blood", "src/project/schema/*.blood", "src/project/ops/*.blood", "src/project/render/*.blood", "src/project/media/*.blood", "src/project/plate/*.blood", "src/project/text/*.blood", "src/project/tracking/*.blood", "src/project/cleanup/*.blood", "src/project/host/*.blood", "src/project/cli/*.blood"] }
         Batch { name: "leaf", marks: [.Leaf], include: ["src/examples/**/*.blood", "src/cli/*.blood", "src/bloodshot_tests.blood"] }
     ]
 }

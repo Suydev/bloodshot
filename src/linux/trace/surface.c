@@ -79,7 +79,7 @@ static bool eligible(const World *w,const Object *o) {
 void pt_specialize(World *w) {
   pt_packs(w);
   // The shortcut treats every caster as solid, so it cannot see a light through glass.
-  w->softboxes=w->light_count && !w->panes && !w->dome && !w->fire && !haze(w->c) && !pt_clear_shadows(w);
+  w->softboxes=w->light_count && !w->panes && !w->mediums && !w->dome && !w->fire && !haze(w->c) && !pt_clear_shadows(w);
   for (unsigned i=0;i<w->light_count;i++) {
     const Material *m=&w->objects[w->lights[i]].m;
     if (m->finish.w>2 || pt_lamp_ignore(m)) w->softboxes=false;
@@ -192,6 +192,7 @@ static inline float normal_variance(float nlen,float strength,float aa) {
 // point comes from the triangle in its own frame, posed at this shutter time.
 Surface pt_surface_yarn(const World *w,Hit h,Ray r,float time,float width,Axes frame,bool raster,bool allow_pom,float yarn) {
   (void)yarn;
+  if (pt_is_sphere_hit(w,h.id)) return pt_sphere_surface(w,h,r,time,width,frame,raster);
   const Object *o=w->objects+h.id;
   const Material *m=&o->m;
   if (o->facets) {
@@ -490,6 +491,13 @@ static bool receiver(const World *w,unsigned id,V start,V axis,float reach,float
   Ray ray={start,-axis};
   Hit h=pt_hit(w,ray,time,NearestShadow,0,reach);
   if (h.id!=id) return false;
+  if (pt_is_sphere_hit(w,id)) {
+    V hp=start-axis*h.t;
+    V n=pt_sphere_hit_frame(w->spheres,h.tri,time,axis,&hp);
+    if (dot(n,axis)*side<.66f) return false;
+    *out=(SkinPoint){hp,n,n};
+    return true;
+  }
   const Object *o=w->objects+id;
   const Material *m=&o->m;
   Face f=face(w,h,time);
