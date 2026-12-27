@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Stage the native dependencies that Ubuntu 24.04 on arm64 (DGX Spark) lacks:
-# FFmpeg 8.1, a wgpu-native build with the map-read barrier fix, and a `clang`
-# new enough for C23 #embed. Needs no sudo and changes nothing outside this checkout.
-# scripts/lib/wgpu.sh picks the result up. See docs/spark.md.
+# FFmpeg 8.1, a wgpu-native build with the map-read barrier fix and hardware ray
+# tracing, and a `clang` new enough for C23 #embed. Needs no sudo and changes
+# nothing outside this checkout. scripts/lib/wgpu.sh picks the result up. See docs/spark.md.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -89,10 +89,11 @@ tar -xzf "$STAGE/wgpu-core.crate" -C "$STAGE/wgpu-core" --strip-components=1
 
 patch -s -p1 -d "$STAGE/wgpu-core" < "$ROOT/scripts/patches/wgpu-core-$CORE_VER-map-read-barrier.patch"
 patch -s -p1 -d "$STAGE/wgpu-native" < "$ROOT/scripts/patches/wgpu-native-29.0.1.1-local-core.patch"
+patch -s -p1 -d "$STAGE/wgpu-native" < "$ROOT/scripts/patches/wgpu-native-29.0.1.1-acceleration-structures.patch"
 # Use the Rust already installed instead of letting rustup download another one.
 rm -f "$STAGE/wgpu-native/rust-toolchain.toml"
 
-say "Building wgpu-native with the map-read barrier fix..."
+say "Building the patched wgpu-native..."
 LIBCLANG_PATH="${LIBCLANG_PATH:-$(cd "$("$CLANG" -print-resource-dir)/../.." && pwd)}"
 export LIBCLANG_PATH
 if ! (cd "$STAGE/wgpu-native" && CARGO_TARGET_DIR="$STAGE/target" cargo build --release --locked) \

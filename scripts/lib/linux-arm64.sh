@@ -1,8 +1,8 @@
 # shellcheck shell=bash
 # Locate the Linux arm64 dependencies staged by scripts/linux-arm64-setup.sh.
-# Sourced after ROOT is set. Change the revision when a pin in that script changes.
+# Sourced after ROOT is set. Change the revision when a pin or patch in that script changes.
 
-BS_ARM64_DEPS="${BLOODSHOT_LINUX_DEPS:-$ROOT/.toolchain/linux-arm64-r1}"
+BS_ARM64_DEPS="${BLOODSHOT_LINUX_DEPS:-$ROOT/.toolchain/linux-arm64-r2}"
 # wgpu.sh fills in a default WGPU_HOME, so keep what the caller set.
 _BS_CALLER_WGPU_HOME="${WGPU_HOME:-${WGPU_NATIVE_DIR:-}}"
 
