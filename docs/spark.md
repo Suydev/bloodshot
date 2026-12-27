@@ -33,10 +33,11 @@ Expect `CLEAN (150 frames, 0 findings, ...)` from `verify`. `--backend nvenc` en
 Spark's hardware encoder. Leave it out to encode on the CPU.
 
 `setup` needs no `sudo`. Beside the Blood toolchain, it puts these in
-`.toolchain/linux-arm64-r1/`:
+`.toolchain/linux-arm64-r2/`:
 
 - FFmpeg 8.1 with its headers, checked against a pinned SHA-256
-- wgpu-native v29.0.1.1, built from source with the [stale frame fix](#stale-frames)
+- wgpu-native v29.0.1.1, built from source with the [stale frame fix](#stale-frames) and
+  [hardware ray tracing](#path-tracing)
 - a `clang` link to the newest Clang you have, 19 or later
 
 ## What this fork changes
@@ -53,10 +54,10 @@ wgpu-native with a backport of the open fix, [wgpu #11270](https://github.com/gf
 A standalone copy-and-map test read stale data in 2,228 of 48,000 maps with the stock library
 and in none of 48,000 with the patched one.
 
-The patches are in [scripts/patches/](../scripts/patches/). Delete them, and the build step in
-[linux-arm64-setup.sh](../scripts/linux-arm64-setup.sh), once wgpu-native ships the fix.
+The patch is in [scripts/patches/](../scripts/patches/), beside the one for path tracing. It
+can go once wgpu-native ships the fix.
 
-If you set `WGPU_HOME` yourself, you get that library instead, with or without the fix.
+If you set `WGPU_HOME` yourself, you get that library instead, with or without the patches.
 
 ### Render speed
 
@@ -72,6 +73,34 @@ If you set `WGPU_HOME` yourself, you get that library instead, with or without t
 
 The output doesn't change: all 150 frame hashes match upstream's, and the old and new grade
 agree byte for byte on 3,000 random images and settings.
+
+### Path tracing
+
+Upstream's Linux path tracer searches the scene for ray hits in a compute shader. This fork
+uses the GPU's ray tracing cores for that, through Vulkan ray queries.
+
+| `celadon`, 1920x1080, 120 frames, NVENC | Shader search | Ray tracing cores |
+|---|---|---|
+| Render | 158 s | 39 s |
+
+The ten scenes of the repo's `trace_benchmark` run 1.4 to 6.4 times faster, with the same
+error against a shared 2,048-sample reference.
+
+- **The picture is the same, the hashes aren't.** In two `celadon` stills, fewer than 0.1% of
+  pixels differ from the shader's result, by at most 18 of 255 levels. Repeated renders
+  give identical frame hashes, but they don't match hashes from before this change.
+- **Moving objects still use the shader.** wgpu has no hardware motion blur, so anything that
+  moves or deforms while the shutter is open is searched the old way, and everything else
+  on the ray tracing cores. A moving camera doesn't matter.
+- **To compare or rule it out,** set `BLOODSHOT_RAY_QUERY=0`. That gives the old search and the
+  old hashes. With `BLOODSHOT_GPU_INFO=1`, each `trace:` line ends in `rays=hardware` or
+  `rays=shader`.
+
+wgpu calls its ray queries experimental, and wgpu-native has no C functions for them. The
+patch adds five. If a scene's ray tracing structures can't be built, Bloodshot prints
+`hardware ray queries off` and carries on with the shader. The code is in
+[query.c](../src/linux/trace/gpu/query.c) and
+[query.wgsl.inc](../src/linux/trace/gpu/query.wgsl.inc).
 
 ### Monospace and serif text
 
@@ -91,11 +120,11 @@ typeface.
 
 ## Known limits
 
-- **Path tracing is slow.** Bloodshot's Linux path tracer is a compute shader and doesn't use
-  the GPU's ray tracing cores. `celadon`, 120 frames at 1080p, takes about 2 min 40 s.
+- **The path tracer's denoiser runs on the CPU.** It takes about 170 ms per 1080p frame, or 40%
+  of the time left in `celadon`. Films with `denoise_passes: 0` skip it.
 - **Check path-traced glass by eye.** Most of the failing tests below cover glass, nested
   transparent objects and caustics in the Linux path tracer.
-- **`./scripts/bloodshot check` doesn't pass.** It stops at the test step with 2,384 of 2,411
+- **`./scripts/bloodshot check` doesn't pass.** It stops at the test step with 2,385 of 2,412
   tests passing. Unmodified upstream fails the same 27 tests on the same machine, plus two
   that pass here. Upstream's CI doesn't run these GPU tests on Linux.
 
@@ -123,6 +152,8 @@ typeface.
   is used.
 - **Several checkouts or worktrees.** Set `BLOODSHOT_LINUX_DEPS` to one directory and they
   share a single copy of FFmpeg and wgpu-native.
+  After pulling a change to `scripts/patches/`, run `./scripts/linux-arm64-setup.sh --force`
+  there. An older copy still works, but may lack ray tracing.
 - **Newer upstream changes.** Merge `dev` from `https://github.com/anomalyco/bloodshot`, then
   rerun `setup`.
 - **Your own FFmpeg.** Set `BLOODSHOT_FFMPEG_ROOT` to a prefix with `include/`, `lib/` and `bin/`.
