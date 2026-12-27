@@ -312,7 +312,7 @@ list_examples() {
 check_linux_build_deps() {
   local missing=() inc_dirs=() inc_flags=() lib_dirs=() parts=()
   local cc_bin="" has_pkg_config=0 wgpu_home="${WGPU_HOME:-${WGPU_NATIVE_DIR:-$HOME/.local/opt/wgpu-29}}"
-  local d spec name header found
+  local d spec name header found major
 
   if [[ -n "${BLOOD_CC:-}" ]]; then
     if command -v "$BLOOD_CC" >/dev/null 2>&1; then
@@ -334,6 +334,8 @@ check_linux_build_deps() {
   # Mirror src/package.blood linux c_flags plus WGPU_HOME and CPATH.
   inc_dirs=(/usr/include /usr/include/fribidi /usr/include/freetype2 /usr/include/harfbuzz /usr/local/include)
   [[ -d "$wgpu_home/include" ]] && inc_dirs+=("$wgpu_home/include")
+  # Before the system headers, as in the target/wgpu-cc wrapper.
+  [[ -d "${BLOODSHOT_FFMPEG_ROOT:-}/include" ]] && inc_dirs=("$BLOODSHOT_FFMPEG_ROOT/include" "${inc_dirs[@]}")
   if [[ -n "${CPATH:-}" ]]; then
     IFS=':' read -r -a parts <<< "$CPATH"
     for d in ${parts[@]+"${parts[@]}"}; do [[ -n "$d" ]] && inc_dirs+=("$d"); done
@@ -343,7 +345,7 @@ check_linux_build_deps() {
   _bs_has_header() {
     local hdr="$1" dir
     if [[ -n "$cc_bin" ]]; then
-      printf '#include <%s>\n' "$hdr" | "$cc_bin" -E -x c ${inc_flags[@]+"${inc_flags[@]}"} - >/dev/null 2>&1
+      printf '#include <%s>\n%s\n' "$hdr" "${2:-}" | "$cc_bin" -E -x c ${inc_flags[@]+"${inc_flags[@]}"} - >/dev/null 2>&1
       return $?
     fi
     for dir in "${inc_dirs[@]}"; do [[ -f "$dir/$hdr" ]] && return 0; done
@@ -374,6 +376,21 @@ check_linux_build_deps() {
     fi
     _bs_has_header "$header" || missing+=("$name ($header)")
   done
+
+  # Older versions fail later, in the middle of a build, with errors that name neither.
+  if [[ -n "$cc_bin" ]]; then
+    major="$("$cc_bin" -dumpversion 2>/dev/null || true)"
+    major="${major%%.*}"
+    if [[ "$major" =~ ^[0-9]+$ ]] && (( major < 19 )) && "$cc_bin" --version 2>/dev/null | grep -q clang; then
+      missing+=("clang 19 or newer for C23 #embed (found $major)")
+    fi
+    if _bs_has_header libavcodec/avcodec.h && ! _bs_has_header libavcodec/version_major.h '#if LIBAVCODEC_VERSION_MAJOR < 62
+#error FFmpeg is older than 8.0
+#endif'; then
+      missing+=("FFmpeg 8.0 or newer (found an older libavcodec)")
+    fi
+  fi
+  command -v glslc >/dev/null 2>&1 || missing+=("glslc (compiles custom stamp shaders)")
 
   for header in webgpu/webgpu.h webgpu/wgpu.h; do
     _bs_has_header "$header" || missing+=("wgpu-native header ($header)")

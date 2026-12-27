@@ -68,6 +68,7 @@ test "tools.wrapper_dir: target/qa and target/sheet directories never trigger ex
             "scripts/lib/build.sh",
             "scripts/lib/render.sh",
             "scripts/lib/wgpu.sh",
+            "scripts/lib/linux-arm64.sh",
         ]
         for f in files { copy_text(f, "$root/$f")? }
 

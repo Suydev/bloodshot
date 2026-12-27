@@ -8,6 +8,13 @@
 # CPATH/LIBRARY_PATH/LD_LIBRARY_PATH for direct callers and wrap BLOOD_CC so
 # -I, -L (preferring libwgpu_native.a for relocatable binaries), and -Wl,-rpath
 # (only when linking the shared library) reach clang directly.
+#
+# BLOODSHOT_FFMPEG_ROOT names an FFmpeg prefix outside the system paths the same way.
+# On arm64, linux-arm64.sh points both at the copies scripts/linux-arm64-setup.sh staged.
+
+# shellcheck source=scripts/lib/linux-arm64.sh
+source "$ROOT/scripts/lib/linux-arm64.sh"
+bs_use_linux_arm64_deps
 
 _bs_wgpu_shquote() {
   printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
@@ -19,7 +26,7 @@ bs_setup_linux_wgpu() {
   [[ -n "$home" ]] || return 0
   WGPU_HOME="$home"
 
-  local inc="" lib="" rpath=""
+  local inc="" lib="" rpath="" ff=""
   if [[ -d "$home/include" ]]; then
     inc="$home/include"
     case ":${CPATH:-}:" in
@@ -47,7 +54,11 @@ bs_setup_linux_wgpu() {
     esac
   fi
 
-  [[ -n "$inc" || -n "$lib" ]] || return 0
+  if [[ -n "${BLOODSHOT_FFMPEG_ROOT:-}" && -d "$BLOODSHOT_FFMPEG_ROOT/include/libavcodec" ]]; then
+    ff="$(cd "$BLOODSHOT_FFMPEG_ROOT" && pwd)"
+  fi
+
+  [[ -n "$inc" || -n "$lib" || -n "$ff" ]] || return 0
 
   local wrap="$ROOT/target/wgpu-cc"
   local driver=""
@@ -70,6 +81,7 @@ bs_setup_linux_wgpu() {
     printf 'inc=%s\n' "$(_bs_wgpu_shquote "$inc")"
     printf 'lib=%s\n' "$(_bs_wgpu_shquote "$lib")"
     printf 'rpath=%s\n' "$(_bs_wgpu_shquote "$rpath")"
+    printf 'ff=%s\n' "$(_bs_wgpu_shquote "$ff")"
     cat <<'BODY'
 if [ "$#" -eq 1 ] && [ "$1" = "-v" ]; then
   exec "$cc" "$@"
@@ -90,15 +102,20 @@ case "$mode" in
     exec "$cc" "$@"
     ;;
   compile)
-    if [ "$is_ir" = 0 ] && [ -n "$inc" ]; then
-      exec "$cc" -I"$inc" "$@"
+    if [ "$is_ir" = 0 ]; then
+      [ -z "$ff" ] || set -- -isystem "$ff/include" "$@"
+      [ -z "$inc" ] || set -- -I"$inc" "$@"
     fi
     exec "$cc" "$@"
     ;;
   link)
-    if [ "$has_c" = 1 ] && [ -n "$inc" ]; then
-      set -- -I"$inc" "$@"
+    if [ "$has_c" = 1 ]; then
+      [ -z "$ff" ] || set -- -isystem "$ff/include" "$@"
+      [ -z "$inc" ] || set -- -I"$inc" "$@"
     fi
+    # RPATH, not RUNPATH: libavcodec has no search path of its own, and only
+    # RPATH also covers the libswresample it loads.
+    [ -z "$ff" ] || set -- -L"$ff/lib" -Wl,--disable-new-dtags,-rpath,"$ff/lib" "$@"
     if [ -n "$lib" ] && [ -n "$rpath" ]; then
       exec "$cc" -L"$lib" -Wl,-rpath,"$rpath" "$@"
     elif [ -n "$lib" ]; then

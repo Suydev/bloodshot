@@ -100,6 +100,12 @@ case "$cmd" in
         esac
       done
       "$ROOT/scripts/install-toolchain.sh" "$@"
+      if [[ "$(uname -m)" == aarch64 ]]; then
+        "$ROOT/scripts/linux-arm64-setup.sh"
+        # Pick up what it staged. env.sh ran before it existed.
+        bs_use_linux_arm64_deps
+        bs_setup_linux_wgpu
+      fi
       check_linux_build_deps
       exit $?
     fi
@@ -235,7 +241,8 @@ case "$cmd" in
     step "test"
     # A cold macOS Metal binary archive takes ~176 s to compile the two
     # all-branches BsControlGeneric PSO tests (~7 s warm); default to 300 s.
-    if [[ $OSTYPE == darwin* ]]; then
+    # A cold Vulkan pipeline cache pushes several path tracer tests past 30 s too.
+    if [[ $OSTYPE == darwin* || $OSTYPE == linux* ]]; then
       BLOOD_TEST_TIMEOUT_MS="${BLOOD_TEST_TIMEOUT_MS:-300000}" "$0" test
     else
       "$0" test
