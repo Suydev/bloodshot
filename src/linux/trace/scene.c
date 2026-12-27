@@ -359,14 +359,22 @@ static bool material_validate(const Material *m, char *reason, size_t cap) {
   return true;
 }
 
+typedef double V3d __attribute__((ext_vector_type(3)));
+static inline V3d wide(V v) { return __builtin_convertvector(v,V3d); }
+static inline double volume(V3d x,V3d y,V3d z) {
+  V3d c=y.yzx*z.zxy-y.zxy*z.yzx;
+  return x.x*c.x+x.y*c.y+x.z*c.z;
+}
 // det(A + tD) is cubic. Check its extrema as well as the endpoints so an
-// interpolated singularity cannot be hidden between valid key poses.
+// interpolated singularity cannot be hidden between valid key poses. In
+// float the products round to about 1e-9, which hides a double root.
 static bool invertible(Axes a,Axes b) {
-  Axes d={b.x-a.x,b.y-a.y,b.z-a.z};
-  double f=dot(a.x,cross(a.y,a.z)), end=dot(b.x,cross(b.y,b.z));
+  V3d ax=wide(a.x),ay=wide(a.y),az=wide(a.z),bx=wide(b.x),by=wide(b.y),bz=wide(b.z);
+  V3d dx=bx-ax,dy=by-ay,dz=bz-az;
+  double f=volume(ax,ay,az),end=volume(bx,by,bz);
   if (!(fabs(f)>1e-12 && fabs(end)>1e-12 && f*end>0 && isfinite(f+end))) return false;
-  double r=dot(d.x,cross(d.y,d.z));
-  double p=dot(d.x,cross(a.y,a.z))+dot(a.x,cross(d.y,a.z))+dot(a.x,cross(a.y,d.z));
+  double r=volume(dx,dy,dz);
+  double p=volume(dx,ay,az)+volume(ax,dy,az)+volume(ax,ay,dz);
   double q=end-f-r-p;
   double roots[2];
   int nroots=0;
