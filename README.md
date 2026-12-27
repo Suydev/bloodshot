@@ -10,6 +10,13 @@
 
 </div>
 
+> [!NOTE]
+> **`bloodshot-spark` is an unofficial fork of [anomalyco/bloodshot](https://github.com/anomalyco/bloodshot)
+> for the NVIDIA DGX Spark (GB10) and other arm64 Linux machines.** It fixes stale frames in
+> renders, runs the 2D film grade on every core, and adds a one-command arm64 setup.
+> Start with [Bloodshot on a DGX Spark](docs/spark.md). The packaged installs below are
+> upstream's and don't include arm64 Linux.
+
 > [!WARNING]
 > **Bloodshot is early (`0.1.0`) and will change a lot, with no backward compatibility before `1.0`.**
 > It targets Blood `0.0.23`.

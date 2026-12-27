@@ -109,8 +109,8 @@ Summary of the core rules (full guides live in `skills/bloodshot/references/`).
 
 ## Worktrees, builds and renders
 
-- **Toolchain.** On macOS arm64 and Linux x86-64, run `./scripts/bloodshot setup` in a fresh
-  checkout or worktree. It installs the pinned Blood `0.0.23` compiler, its standard library and the
+- **Toolchain.** On macOS arm64 and Linux x86-64 or arm64, run `./scripts/bloodshot setup` in a fresh
+  checkout or worktree. On arm64 Linux it also stages FFmpeg and a patched wgpu-native ([docs/spark.md](docs/spark.md)). It installs the pinned Blood `0.0.23` compiler, its standard library and the
   workspace packages at `scripts/BLOOD_SHA`. See [setup](docs/setup.md) for prerequisites, overrides, Windows and recovery.
 - **Linked worktrees.** To reuse a matching installation, copy `pkg/` as real files
   (`cp -cR <main>/pkg pkg` on macOS or `cp -a <main>/pkg pkg` on Linux), and export

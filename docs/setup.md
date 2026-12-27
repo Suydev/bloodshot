@@ -58,9 +58,12 @@ See the [command guides](README.md) for additional dependencies.
 
 ## Linux (headless)
 
+On arm64, follow [Bloodshot on a DGX Spark](spark.md): `setup` fetches FFmpeg and builds
+a patched wgpu-native for you, so skip the wgpu-native download below.
+
 The `linux-x86_64` compiler requires x86-64-v3 (AVX2/BMI2) and glibc 2.27+.
 Tested on Arch x86-64 with RADV and Mesa software Vulkan. Install the Vulkan
-driver, Clang with C23 `#embed`, `glslc`, util-linux, FFmpeg
+driver, Clang 19+ for C23 `#embed`, `glslc`, util-linux, FFmpeg
 8.0+ with development headers and zscale (8.1+ for ProRes `alpha_mode`
 metadata tagging and premultiplied-alpha detection), Wayland/XCB, xkbcommon, Fontconfig,
 HarfBuzz, FreeType, FriBidi, ICU headers, GLU, cairo, libpng, libexif, and zlib.
@@ -77,7 +80,10 @@ clears `CPATH` and `C_INCLUDE_PATH` when invoking the C compiler,
 `./scripts/bloodshot`, `./scripts/view`, `./scripts/measure` and
 `scripts/package-cli.sh` wrap `BLOOD_CC` via `target/wgpu-cc` to pass `-I` and
 `-L` directly, preferring `libwgpu_native.a` for relocatable binaries (and
-adding `-Wl,-rpath` only when only `libwgpu_native.so` is present).
+adding `-Wl,-rpath` only when only `libwgpu_native.so` is present). If your
+distribution's FFmpeg is older than 8.0, set `BLOODSHOT_FFMPEG_ROOT` to an FFmpeg
+prefix with `include/` and `lib/` so the same wrapper passes them, and put its
+`ffmpeg` and `ffprobe` on your `PATH`.
 
 ```sh
 ./scripts/bloodshot setup
