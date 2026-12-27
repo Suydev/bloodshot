@@ -169,10 +169,10 @@ static inline void triangles(const Bank *bank,const Mesh *m,uint32_t id,const Pa
       float det=dot(ab,p);
       if (fabsf(det)<1.e-28f) continue;
       float inv=1/det,u=dot(q,p)*inv;
-      if (u<0 || u>1) continue;
+      if (u<-Seam || u>1+Seam) continue;
       V k=cross(q,ab);
       float b=dot(r.d,k)*inv;
-      if (b<0 || u+b>1) continue;
+      if (b<-Seam || u+b>1+Seam) continue;
       float t=dot(ac,k)*inv;
       if (!(t>start && t<=h->t)) continue;
       if (t==h->t && (id>h->id || (id==h->id && tri>=h->tri))) continue;

@@ -2,6 +2,8 @@
 // successors allow divergent rays to descend without private stacks.
 // Bits 2..7 are scrim sets. Keep the nearest-hit flag out of their way.
 const nearestShadow=2u|256u;
+// Seam in world.h: keep light from leaking between two triangles of one mesh.
+const seam=1./1048576.;
 fn reflectionMask(link:f32)->u32 {return 4u|(4u<<u32(link));}
 struct Hit { t:f32, uv:vec2f, id:u32, index:u32, }
 struct Pose { axis:mat3x3f, dual:mat3x3f, origin:vec3f, }
@@ -132,10 +134,10 @@ fn traverse(r:Ray,t:f32,mask:u32,start:f32,end:f32)->Hit {
                     let s=o-p;
                     let invDet=1./det;
                     let x=dot(s,z)*invDet;
-                    if(x<0. || x>1.) {continue;}
+                    if(x<-seam || x>1.+seam) {continue;}
                     let q=cross(s,ab);
                     let y=dot(d,q)*invDet;
-                    if(y<0. || x+y>1.) {continue;}
+                    if(y<-seam || x+y>1.+seam) {continue;}
                     let dist=dot(ac,q)*invDet;
                     if(!(dist>start && dist<=h.t)) {continue;}
                     if(dist==h.t && (id>h.id || (id==h.id && indexAt(ix+3u)>=indexAt(h.index+3u)))) {continue;}

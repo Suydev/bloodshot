@@ -72,6 +72,9 @@ typedef struct {
   float t,u,v;
   uint32_t id,tri;
 } Hit;
+// A ray along a shared edge rounds to just outside both triangles. Let each
+// reach a few ulps over it, so no light leaks through the seam.
+#define Seam 0x1p-20f
 static inline Hit miss(float t) { return (Hit){.t=t,.id=UINT32_MAX,.tri=UINT32_MAX}; }
 static inline bool found(Hit h) { return h.id!=UINT32_MAX; }
 static inline Pose at_time(const Object *o,float t) {

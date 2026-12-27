@@ -151,7 +151,7 @@ static inline bool four(const Set *s,unsigned n,Ray r,float start,
     V4 inv=1/(valid ? det : (V4)1),u=dot4(q,z)*inv;
     Vx4 k=cross4(q,s->ab);
     V4 b=dot4(d,k)*inv,t=dot4(s->ac,k)*inv;
-    valid&=(u>=0)&(b>=0)&(u+b<=1)&(t>start)&(t<=h->t);
+    valid&=(u>=-Seam)&(b>=-Seam)&(u+b<=1+Seam)&(t>start)&(t<=h->t);
     unsigned lanes=mask4(valid);
     while (lanes) {
       unsigned i=__builtin_ctz(lanes),tri=s->tri[i];
