@@ -105,8 +105,7 @@ times faster, with the same error against a shared 2,048-sample reference.
   small batches of work, to stay clear of driver time limits. The Spark counts as one because it
   shares system memory, and with those limits 20 frames of `celadon` took 55% longer. It still gets
   upstream's timed batches, which shrink if one takes more than 250 ms.
-- **To compare or rule out the ray tracing cores,** set `BLOODSHOT_RAY_QUERY=0`. With that and
-  `BLOODSHOT_GPU_DENOISE=0`, frame hashes match the ones from before both changes. With
+- **To compare or rule out the ray tracing cores,** set `BLOODSHOT_RAY_QUERY=0`. With
   `BLOODSHOT_GPU_INFO=1`, `trace:` lines say `rays=hardware` or `rays=shader`, and whether the
   denoiser ran on the GPU.
 
@@ -115,6 +114,29 @@ patch adds five. If a scene's ray tracing structures can't be built, Bloodshot p
 `hardware ray queries off` and carries on with the shader. The code is in
 [query.c](../src/linux/trace/gpu/query.c) and
 [query.wgsl.inc](../src/linux/trace/gpu/query.wgsl.inc).
+
+### Path tracer and stamp fixes
+
+These were bugs in the Linux code, found through tests that upstream's CI doesn't run there. Except
+where noted, they apply to both the GPU and the CPU tracer.
+
+- **Thin glass** (`thin_thickness`) let some light through twice. A lit floor behind a clear pane was
+  1.66 times too bright on the GPU. Stacked panes no longer use up the bounce limit, and thin film
+  colours now show on panes.
+- **Telephoto shots** had speckled self-shadowing, because hit points were rounded too coarsely.
+- **Panels** could show single bright pixels along their diagonal, where light leaked between the
+  two triangles.
+- **Translucent sheets** lit from behind kept their old light in temporal shots after the lamp was
+  covered.
+- **`candidates`** in `Trace3D` barely reduced noise. In a 16-lamp test at 1 sample, 16 candidates
+  now cut the error 16 times instead of 2.
+- **Bad input** that the Mac refuses is refused here too: instances that go flat partway through the
+  shutter, and invalid hair maps.
+- **The `orb`, `comet_trail`, `shockwave` and `anamorphic_flare` stamps** never compiled on Linux.
+  They do now, and a refused stamp says why.
+
+`celadon` renders at the same speed as before. In four stills, at most 437 of 2 million pixels
+changed, each by 1 of 255 levels, so its frame hashes are different.
 
 ### Monospace and serif text
 
@@ -134,21 +156,21 @@ typeface.
 
 ## Known limits
 
-- **Check path-traced glass by eye.** Most of the failing tests below cover glass, nested
-  transparent objects and caustics in the Linux path tracer.
-- **`./scripts/bloodshot check` doesn't pass.** It stops at the test step with 2,467 of 2,491
-  tests passing. All 24 failures also failed on the unmodified upstream version this fork
-  started from, on the same machine. Upstream's CI doesn't run these GPU tests on Linux.
+- **`./scripts/bloodshot check` doesn't pass.** It stops at the test step with 2,482 of 2,491
+  tests passing. Every other step passes. The 9 failures also fail on the upstream version this
+  fork started from. Eight need features the Linux path tracer doesn't have:
 
-  | Area | Failing tests |
-  |---|---|
-  | Path tracer | 21 |
-  | Custom shader stamps | 1 |
-  | Canvas and project generator | 2 |
+  | Missing on Linux | Failing tests | What you see | Workaround |
+  |---|---|---|---|
+  | Glass or liquid inside other glass | 5 | Wrong refraction and tint where they overlap | Set `dielectric_priority` on each material and `BLOODSHOT_TRACE=cpu` |
+  | Rough glass on the GPU | 1 | Frosted glass renders clear | `BLOODSHOT_TRACE=cpu` |
+  | Random-walk skin | 1 | No light through thin, backlit parts | None |
+  | `split_glass` | 1 | Reflections in panes stay noisier | More samples |
 
-  Every other step of the check passes.
-- **Some shader stamps don't compile.** The built-in `orb` stamp uses Metal syntax that
-  Bloodshot's Linux translator doesn't support.
+  The ninth is a tuning difference. In temporal shots, the Linux denoiser leaves glossy
+  reflections slightly softer than the Mac's, and misses that test's limit by 6%.
+- **Chinese, Japanese and Korean text draws as boxes.** On Linux, `pkg/ui` falls back only to
+  DejaVu Sans or Noto Sans, whatever other fonts are installed.
 - **The viewer window is untested.** `./scripts/view` builds, but the test machine had no display.
 - **There is no packaged arm64 Linux CLI.** Build from source as above.
 
