@@ -78,7 +78,7 @@ typedef struct {
   const float *backdrop;
   V4 *output;
   V4 *glossy;
-  bool has_glossy;
+  bool has_glossy,on_gpu; // on_gpu: this plate was traced there
   Guide *guide;
   PtMedia *media;
   V *matte;
@@ -160,4 +160,5 @@ V pt_visibility(const World *w,V p,V d,float length,float time);
 V pt_direct(const World *w,const Surface *s,const Lobes *l,float time,Net n,unsigned depth,bool last,V *diff_out);
 const char *pt_photons(Exposure *exp);
 void pt_filter(const Exposure *exp,V4 *temp);
+bool pt_filter_gpu(const Exposure *exp,V4 *temp);
 #pragma GCC visibility pop

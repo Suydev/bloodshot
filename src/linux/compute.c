@@ -291,20 +291,23 @@ bool bs_dispatch_inputs(Compute *gpu,WGPUCommandEncoder enc,WGPUComputePipeline 
 static void mapped(WGPUMapAsyncStatus status,WGPUStringView msg,void *ctx,void *) {
   finish(ctx,status==WGPUMapAsyncStatus_Success,msg,"wgpu readback failed: ");
 }
-// Submit `enc` and wait until the first `total` bytes of `staging` are readable.
-static const void *map(Compute *g,WGPUCommandEncoder enc,Storage staging,size_t total) {
-  WGPUCommandBuffer cb=wgpuCommandEncoderFinish(enc,NULL);
-  if (!cb) return NULL;
-  wgpuQueueSubmit(g->queue,1,&cb);
-  wgpuCommandBufferRelease(cb);
+static bool settle(Compute *g,WGPUBuffer staging,WGPUMapMode mode,size_t total) {
   Wait w={.gpu=g,.poll=true};
   WGPUBufferMapCallbackInfo mc=WGPU_BUFFER_MAP_CALLBACK_INFO_INIT;
   // Loaned UI devices have no exposed instance; DevicePoll delivers
   // spontaneous callbacks without touching the offscreen compute device.
   mc.mode=g->instance ? WGPUCallbackMode_AllowProcessEvents : WGPUCallbackMode_AllowSpontaneous;
   mc.callback=mapped; mc.userdata1=&w;
-  wgpuBufferMapAsync(staging.handle,WGPUMapMode_Read,0,total,mc);
-  if (!wait(&w)) return NULL;
+  wgpuBufferMapAsync(staging,mode,0,total,mc);
+  return wait(&w);
+}
+// Submit `enc` and wait until the first `total` bytes of `staging` are readable.
+static const void *map(Compute *g,WGPUCommandEncoder enc,Storage staging,size_t total) {
+  WGPUCommandBuffer cb=wgpuCommandEncoderFinish(enc,NULL);
+  if (!cb) return NULL;
+  wgpuQueueSubmit(g->queue,1,&cb);
+  wgpuCommandBufferRelease(cb);
+  if (!settle(g,staging.handle,WGPUMapMode_Read,total)) return NULL;
   const void *p=wgpuBufferGetConstMappedRange(staging.handle,0,total);
   if (!p) wgpuBufferUnmap(staging.handle);
   return p;
@@ -314,6 +317,15 @@ const void *bs_map(Compute *g,WGPUCommandEncoder enc,Storage from,Storage stagin
   if (!g || !g->device || !g->queue || is_lost(g) || !enc || !n || (n&3) || n>from.size || n>staging.size) return NULL;
   wgpuCommandEncoderCopyBufferToBuffer(enc,from.handle,0,staging.handle,0,n);
   return map(g,enc,staging,n);
+}
+// Fill in place, on any threads, instead of through wgpuQueueWriteBuffer's serial
+// copy. Unmap before submitting the copy out of it.
+void *bs_map_write(Compute *g,Storage *staging,size_t n) {
+  if (!bs_reserve(g,staging,n,WGPUBufferUsage_MapWrite|WGPUBufferUsage_CopySrc) ||
+      !settle(g,staging->handle,WGPUMapMode_Write,n)) return NULL;
+  void *p=wgpuBufferGetMappedRange(staging->handle,0,n);
+  if (!p) wgpuBufferUnmap(staging->handle);
+  return p;
 }
 void bs_unmap(Storage staging) { wgpuBufferUnmap(staging.handle); }
 bool bs_read_rect(Compute *g,WGPUCommandEncoder enc,Storage from,Storage staging,void *result,

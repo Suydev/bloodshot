@@ -562,6 +562,7 @@ const char *pt_raw(Scene *s,Exposure *e) {
   e->has_glossy=false;
   e->has_matte=false;
   const char *err=pt_gpu(s,e,&dispatched);
+  e->on_gpu=dispatched;
   if (!err && !dispatched) {
     if (!(e->control&Generic)) pt_specialize(e->world);
     err=pt_bake(e);

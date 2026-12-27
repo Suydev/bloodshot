@@ -46,6 +46,7 @@ bool bs_dispatch_mask(Compute *gpu,WGPUCommandEncoder enc,WGPUComputePipeline pi
 bool bs_dispatch_inputs(Compute *gpu,WGPUCommandEncoder enc,WGPUComputePipeline pipe,
                         const Binding *args,unsigned mask,const Extras *extra,unsigned nx,unsigned ny,unsigned nz);
 const void *bs_map(Compute *gpu,WGPUCommandEncoder enc,Storage from,Storage staging,size_t n);
+void *bs_map_write(Compute *gpu,Storage *staging,size_t n);
 void bs_unmap(Storage staging);
 bool bs_read(Compute *gpu,WGPUCommandEncoder enc,Storage from,Storage staging,void *result,size_t n);
 bool bs_read_rect(Compute *gpu,WGPUCommandEncoder enc,Storage from,Storage staging,void *result,
