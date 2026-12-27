@@ -1,6 +1,7 @@
 // No adapter or shader entry depends on film identity. The packet selects
 // work; explicit requests always return failures rather than CPU stand-ins.
 #include "packet.h"
+#include "../../rows.h"
 #ifdef _WIN32
 #include "../../../win/compat.h"
 #else
@@ -17,6 +18,9 @@ static const char pages[]={
 ,0};
 static const char hearth[]={
 #embed "plume.wgsl.inc"
+,0};
+static const char query[]={
+#embed "query.wgsl.inc"
 ,0};
 static const char kernels[]={
 #embed "film.wgsl.inc"
@@ -58,7 +62,7 @@ static const char kernels[]={
 
 enum { MapsOn=1, GlossOn=2, GlassOn=4, DetailOn=8, CoatOn=16, AirOn=32, DiOn=64, GridOn=128,
        PaneOn=256, StarOn=512, PaintOn=1024, LocalOn=2048, SkinOn=4096, FiberOn=8192, FuzzOn=16384, PomOn=32768, Paged=65536,
-           FireOn=131072, MediaOn=262144, Cache=12 };
+           FireOn=131072, MediaOn=262144, QueryOn=524288, Cache=12 };
 typedef struct {
   uint64_t used;
   unsigned key;
@@ -168,13 +172,17 @@ static Kernels *compile(Compute *g,SharedCache *sc,unsigned key,bool seed,bool b
     const char *thermal=key&FireOn ? hearth : "const hasFire=false;fn sampleVolume(p:vec3f)->vec4f {return vec4f(0); }\n";
     const char *media_hdr=key&MediaOn ? "const hasMedia=true;\n" : "const hasMedia=false;\n";
     const char *header=key&Paged ? pages : tables;
-    size_t tlen=strlen(thermal),mlen=strlen(media_hdr),hlen=strlen(header);
-    char *source=malloc(512+tlen+mlen+hlen+sizeof kernels);
+    // WGSL wants its enable directives before any declaration.
+    const char *walk=key&QueryOn ? query :
+      "fn hardware(r:Ray,mask:u32,start:f32,end:f32)->Hit {return Hit(end,vec2f(0),none,none);}\n";
+    size_t tlen=strlen(thermal),mlen=strlen(media_hdr),hlen=strlen(header),wlen=strlen(walk);
+    char *source=malloc(640+tlen+mlen+hlen+wlen+sizeof kernels);
     if (!source) return NULL;
-    int n=0;
+    int n=snprintf(source,640,"%sconst hasQuery=%s;\n",key&QueryOn ? "enable wgpu_ray_query;\n" : "",
+                   key&QueryOn ? "true" : "false");
     for (unsigned i=0;i<sizeof flags/sizeof flags[0];i++) {
-      int written=snprintf(source+n,512-n,"const has%s=%s;\n",flags[i],key&(1u<<i) ? "true" : "false");
-      if (written<0 || n+written>=512) { free(source); return NULL; }
+      int written=snprintf(source+n,640-n,"const has%s=%s;\n",flags[i],key&(1u<<i) ? "true" : "false");
+      if (written<0 || n+written>=640) { free(source); return NULL; }
       n+=written;
     }
     size_t pos=(size_t)n;
@@ -183,10 +191,14 @@ static Kernels *compile(Compute *g,SharedCache *sc,unsigned key,bool seed,bool b
     memcpy(source+pos,media_hdr,mlen);
     pos+=mlen;
     memcpy(source+pos,header,hlen);
-    memcpy(source+pos+hlen,kernels,sizeof kernels);
-    bool ok=(p->path || (p->path=bs_wgsl(g,source,"trace"))!=NULL) &&
-            (!seed || p->seed || (p->seed=bs_wgsl(g,source,"seed"))!=NULL) &&
-            (!bake || p->bake || (p->bake=bs_wgsl(g,source,"bake"))!=NULL);
+    pos+=hlen;
+    memcpy(source+pos,walk,wlen);
+    pos+=wlen;
+    memcpy(source+pos,kernels,sizeof kernels);
+    WGPUComputePipeline (*make)(Compute *,const char *,const char *)=key&QueryOn ? bs_wgsl_queries : bs_wgsl;
+    bool ok=(p->path || (p->path=make(g,source,"trace"))!=NULL) &&
+            (!seed || p->seed || (p->seed=make(g,source,"seed"))!=NULL) &&
+            (!bake || p->bake || (p->bake=make(g,source,"bake"))!=NULL);
     free(source);
     if (!ok) return NULL;
   }
@@ -216,6 +228,36 @@ static bool flush_batch(Compute *g,WGPUCommandEncoder *enc) {
   if (g->instance) wgpuInstanceProcessEvents(g->instance);
   *enc=wgpuDeviceCreateCommandEncoder(g->device,NULL);
   return *enc!=NULL;
+}
+typedef struct {
+  const Exposure *e;
+  const Pixel *in;
+  // Pixels in the strip, its first pixel in the image, then the eye media plane.
+  size_t size,offset,media;
+  unsigned count;
+  bool split;
+  atomic_bool incomplete;
+} Strip;
+static void unpack(void *ptr,unsigned y) {
+  Strip *s=ptr;
+  const Exposure *e=s->e;
+  for (size_t j=(size_t)y*e->width,end=j+e->width;j<end;j++) {
+    const Pixel *p=s->in+j;
+    size_t at=s->offset+j;
+    if (!p->samples || p->samples>s->count) { atomic_store_explicit(&s->incomplete,true,memory_order_relaxed); return; }
+    V4 glossy=s->split ? s->in[s->size+j].total : (V4){0};
+    if (s->split && e->glossy) { e->output[at]=p->total; e->glossy[at]=glossy; }
+    else e->output[at]=s->split ? p->total+glossy : p->total;
+    if (e->media) {
+      const Pixel *mp=s->in+s->media+j;
+      e->media[at]=(PtMedia){mp->total.xyz,mp->normal_z.xyz,mp->tint_rough.xyz};
+    }
+    if (e->budget) {
+      Guide *guide=e->guide+at;
+      if (guide->id!=p->id) { guide->id=UINT32_MAX-1; guide->tint=rgb(1); }
+    } else if (e->guide) e->guide[at]=(Guide){.normal=p->normal_z.xyz,.tint=p->tint_rough.xyz,
+                 .local=rgb(0),.z=p->normal_z.w,.rough=p->tint_rough.w,.id=p->id,.second=p->second};
+  }
 }
 static const char *trace(Compute *g,TraceBuffers *b,unsigned key,Exposure *e,const Layout *layout) {
   const float *c=e->world->c;
@@ -252,6 +294,7 @@ static const char *trace(Compute *g,TraceBuffers *b,unsigned key,Exposure *e,con
     return "cannot allocate wgpu path fields";
   Extras extra={0};
   err=pt_volume(g,b,w,&packet,&extra);
+  if (!err && key&QueryOn) err=pt_query(g,b,w,&extra);
   if (err) return err;
   // Keep Pixel at 96 bytes: store the optional glossy lobe plane right after
   // the diffuse strip, and the optional eye-media AOV plane right after that.
@@ -263,14 +306,15 @@ static const char *trace(Compute *g,TraceBuffers *b,unsigned key,Exposure *e,con
   if (!bs_reserve(g,&b->result,n,WGPUBufferUsage_Storage|WGPUBufferUsage_CopySrc|WGPUBufferUsage_CopyDst) ||
       !bs_reserve(g,&b->read,n,WGPUBufferUsage_MapRead|WGPUBufferUsage_CopyDst))
     return "cannot allocate wgpu path pixels";
-  Pixel *out=malloc(n);
+  // Only an uneven sample budget is uploaded; results are read in place.
+  Pixel *budget=e->budget ? malloc((size_t)rows*e->width*sizeof(Pixel)) : NULL;
   size_t batch_bytes=(steps+passes)*sizeof(Batch);
   if (!bs_reserve(g,&b->batch,batch_bytes,WGPUBufferUsage_Uniform|WGPUBufferUsage_CopyDst)) {
-    free(out); return "cannot allocate wgpu batch uniforms";
+    free(budget); return "cannot allocate wgpu batch uniforms";
   }
   Batch *batch=malloc(batch_bytes);
-  if (!out || !batch) {
-    free(out);
+  if ((e->budget && !budget) || !batch) {
+    free(budget);
     free(batch);
     return "cannot allocate wgpu readback";
   }
@@ -305,10 +349,10 @@ static const char *trace(Compute *g,TraceBuffers *b,unsigned key,Exposure *e,con
     wgpuQueueWriteBuffer(g->queue,b->batch.handle,0,batch,batch_bytes);
     if (e->budget) {
       size_t strip=packet.rows*e->width;
-      memset(out,0,strip*sizeof(Pixel));
+      memset(budget,0,strip*sizeof(Pixel));
       for (size_t i=0;i<strip;i++)
-        out[i].samples=e->budget[e->width*y+i];
-      wgpuQueueWriteBuffer(g->queue,b->result.handle,0,out,strip*sizeof(Pixel));
+        budget[i].samples=e->budget[e->width*y+i];
+      wgpuQueueWriteBuffer(g->queue,b->result.handle,0,budget,strip*sizeof(Pixel));
     }
     bs_push(g);
     WGPUCommandEncoder enc=wgpuDeviceCreateCommandEncoder(g->device,NULL);
@@ -337,28 +381,17 @@ static const char *trace(Compute *g,TraceBuffers *b,unsigned key,Exposure *e,con
       if (ok && j+1<steps) ok=flush_batch(g,&enc);
     }
     size_t size=(size_t)e->width*packet.rows;
-    if (ok) ok=bs_read(g,enc,b->result,b->read,out,size*planes*sizeof(Pixel));
+    Strip strip={.e=e,.size=size,.offset=(size_t)y*e->width,.media=media_plane*size,.count=count,.split=split};
+    strip.in=ok ? bs_map(g,enc,b->result,b->read,size*planes*sizeof(Pixel)) : NULL;
     if (enc) wgpuCommandEncoderRelease(enc);
-    if (!bs_pop(g) || !ok) { err="wgpu path dispatch or readback failed"; break; }
-    size_t offset=y*e->width;
-    for (size_t j=0;j<size;j++) {
-      const Pixel *p=out+j;
-      if (!p->samples || p->samples>count) { err="incomplete wgpu path tile"; break; }
-      if (split) {
-        if (e->glossy) { e->output[offset+j]=p->total; e->glossy[offset+j]=out[size+j].total; }
-        else e->output[offset+j]=p->total+out[size+j].total;
-      } else e->output[offset+j]=p->total;
-      if (media) {
-        const Pixel *mp=out+media_plane*size+j;
-        e->media[offset+j]=(PtMedia){mp->total.xyz,mp->normal_z.xyz,mp->tint_rough.xyz};
-      }
-      if (e->budget) {
-        Guide *guide=e->guide+offset+j;
-        if (guide->id!=p->id) { guide->id=UINT32_MAX-1; guide->tint=rgb(1); }
-      } else if (e->guide) e->guide[offset+j]=(Guide){.normal=p->normal_z.xyz,.tint=p->tint_rough.xyz,
-                   .local=rgb(0),.z=p->normal_z.w,.rough=p->tint_rough.w,.id=p->id,.second=p->second};
+    if (!bs_pop(g) || !strip.in) {
+      if (strip.in) bs_unmap(b->read);
+      err="wgpu path dispatch or readback failed";
+      break;
     }
-    if (err) break;
+    bs_rows(packet.rows,unpack,&strip);
+    bs_unmap(b->read);
+    if (atomic_load_explicit(&strip.incomplete,memory_order_relaxed)) { err="incomplete wgpu path tile"; break; }
   }
   if (!err && split && e->glossy) e->has_glossy=true;
   if (!err && getenv("BLOODSHOT_GPU_INFO")) {
@@ -367,12 +400,12 @@ static const char *trace(Compute *g,TraceBuffers *b,unsigned key,Exposure *e,con
     const Volume *v=&b->volume;
     size_t volume=8ull*v->width*v->height*v->depth;
     fprintf(stderr,"trace: wgpu %ux%u, %u spp, %u strips x %u batches, variant=%u, DI=%u grids=%u, "
-            "buffers=%zu B, pages=%zu B, volume=%zu B, geometry write=%zu B, atlas write=%zu B\n",e->width,e->height,count,
+            "buffers=%zu B, pages=%zu B, volume=%zu B, geometry write=%zu B, atlas write=%zu B, rays=%s\n",e->width,e->height,count,
                 (e->height+rows-1)/rows,
             steps,key,packet.di_fields,passes,allocated+(layout->paged ? 0 : table),layout->paged ? table : 0,volume,
-            b->vertices.written+b->nodes.written+b->indices.written,b->atlas.written);
+            b->vertices.written+b->nodes.written+b->indices.written,b->atlas.written,key&QueryOn ? "hardware" : "shader");
   }
-  free(out); free(batch);
+  free(budget); free(batch);
   return err;
 }
 static atomic_flag fallback_noted=ATOMIC_FLAG_INIT;
@@ -397,7 +430,7 @@ const char *pt_gpu(Scene *s,Exposure *e,bool *active) {
   bool force=mode && !strcmp(mode,"wgpu");
   if (mode && !force && strcmp(mode,"auto")) return "BLOODSHOT_TRACE must be auto, cpu or wgpu";
   Layout layout;
-  const char *err=pt_layout(e,&layout);
+  const char *err=pt_layout(e,false,&layout);
   if (err) {
     if (force) {
       if (getenv("BLOODSHOT_GPU_INFO")) fprintf(stderr,"trace: failed (%s)\n",err);
@@ -418,6 +451,17 @@ const char *pt_gpu(Scene *s,Exposure *e,bool *active) {
   unsigned key=capability(e);
   if (!s->device) s->device=calloc(1,sizeof(TraceBuffers));
   if (!s->device) return "cannot allocate wgpu path state";
+  Layout wide;
+  if (g->queries && !pt_layout(e,true,&wide)) {
+    unsigned hard=key|(wide.paged ? Paged : 0)|(pt_queryable(e->world) ? QueryOn : 0);
+    err=trace(g,s->device,hard,e,&wide);
+    if (!err) { *active=true; return NULL; }
+    // Lost devices and full memory also fail below, with their own message.
+    fprintf(stderr,"trace: hardware ray queries off (%s%s%s)\n",err,g->error[0] ? ": " : "",g->error);
+    pt_query_clear(s->device);
+    g->queries=false;
+    g->error[0]=0;
+  }
   if (layout.paged) key|=Paged;
   err=trace(g,s->device,key,e,&layout);
   *active=!err;
