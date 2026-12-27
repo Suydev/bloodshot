@@ -206,8 +206,8 @@ static bool bake_grid(id<MTLCommandBuffer> cb, Accel tree, BsTrace *frame, char 
 }
 
 static bool initial_di(id<MTLCommandBuffer> cb, Accel tree, BsTrace *frame, bool merge,
-                       uint32_t w, uint32_t h, char *err, size_t cap) {
-    if (frame->transforms) {
+                       bool mergeDeform, uint32_t w, uint32_t h, char *err, size_t cap) {
+    if (frame->transforms && !frame->deforming) {
         tree=bs_trace_guide_tree(cb,frame,meshes,err,cap);
         if (!tree) return (err && cap && err[0]) ? false : error(err,cap,"Scene3D mid-shutter TLAS build failed");
     }
@@ -230,6 +230,7 @@ static bool initial_di(id<MTLCommandBuffer> cb, Accel tree, BsTrace *frame, bool
         float camera[BsCameraFloats];
         memcpy(camera,frame->camera,sizeof(camera));
         camera[BS_CAM_HISTORY_COUNT]=1;
+        if (mergeDeform) camera[BS_CAM_HISTORY_EXTRA]=-1;
         [ce setBytes:camera length:sizeof(camera) atIndex:4];
     }
     [ce setTexture:hasHist ? features.localPoint : nil atIndex:9];
@@ -302,6 +303,7 @@ static bool finish_plate(id<MTLCommandBuffer> cb, const char *what, Accel built,
 
 bool bs_trace_render_exposure(id<MTLCommandBuffer> cb, BsTrace *frame, BsSharedTex *plate, id<MTLTexture> backdrop, bool warm,
                               BsMergePlan *merge, uint32_t w, uint32_t h, char *err, size_t cap) {
+    sync_bank();
     strip_clear_pending();
     BsSharedTex *output = plate;
     id<MTLTexture> guideOutput = frame->primary;
@@ -441,7 +443,7 @@ bool bs_trace_render_exposure(id<MTLCommandBuffer> cb, BsTrace *frame, BsSharedT
         if (gpuInfo && !(cb = timed_flush(cb, "Scene3D TLAS", stageT0, &accelMs, err, cap))) return false;
     }
     if (!cached && c[BS_CAM_PROBE_ITERS] > 0 && !bake_grid(cb,tree,frame,err,cap)) return false;
-    if (!cached && di && !initial_di(cb,tree,frame,merge!=NULL,w,h,err,cap)) return false;
+    if (!cached && di && !initial_di(cb,tree,frame,merge!=NULL,merge && merge->hasDeform,w,h,err,cap)) return false;
     if (photons) {
         cb = bs_photon_shoot(cb, tree, frame, w, h, gpuInfo, &photonMs, err, cap);
         if (!cb) { strip_clear_pending(); bs_trace_spheres_invalidate(); return false; }
@@ -492,8 +494,13 @@ bool bs_trace_render_exposure(id<MTLCommandBuffer> cb, BsTrace *frame, BsSharedT
             if (s1) s1 = focused; else s0 = focused;
         }
         id<MTLTexture> sg = merge ? nil : front;
-        if (!(cb = bs_trace_oidn(cb, s0, s1, sg, albedo, guide,
-        air ? radiance[passes % 2] : plate->tex, roi.x, roi.y, roi.w, roi.h, frame->mediums.lit, err, cap)))
+        // At 1 spp, average() in pathtrace_adapt_shared.metal.inc always reports zero
+        // sample variance, so gate the primary-emitter bypass on at least 2 spp.
+        float minSpp = c[BS_CAM_OPAQUE_SPP] > 0 ? fminf(c[BS_CAM_SPP], c[BS_CAM_OPAQUE_SPP]) : c[BS_CAM_SPP];
+        if (c[BS_CAM_ADAPTIVE_ERROR] > 0) minSpp = fminf(minSpp, c[BS_CAM_MIN_SPP]);
+        if (!(cb = bs_trace_oidn_frame(cb, s0, s1, sg, albedo, guide,
+        air ? radiance[passes % 2] : plate->tex, roi.x, roi.y, roi.w, roi.h,
+        frame->mediums.lit, minSpp >= 2.0f, err, cap)))
             return false;
     } else
     for (unsigned j = 0; j < passes; ++j) {
@@ -605,8 +612,7 @@ bool bs_trace_render(id<MTLCommandBuffer> cb, BsTrace *frame, BsSharedTex *plate
         detailPlate = (BsSharedTex){0};
     }
     if (frame->mergeCount) {
-        const char *skip = frame->deforming ? "deforming"
-            : backdrop ? "backdrop"
+        const char *skip = backdrop ? "backdrop"
             : frame->viewerBatch ? "viewer_batch"
             : frame->viewerDraft ? "viewer_draft"
             : frame->viewerIds ? "viewer_ids"

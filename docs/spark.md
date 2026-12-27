@@ -101,6 +101,10 @@ times faster, with the same error against a shared 2,048-sample reference.
   itself if the GPU one fails. The two are separate code, so a change to
   [filter.c](../src/linux/trace/filter.c) also belongs in
   [denoise.wgsl.inc](../src/linux/trace/gpu/denoise.wgsl.inc). A test compares them.
+- **The Spark skips upstream's integrated GPU limits.** Upstream sends integrated GPUs very
+  small batches of work, to stay clear of driver time limits. The Spark counts as one because it
+  shares system memory, and with those limits 20 frames of `celadon` took 55% longer. It still gets
+  upstream's timed batches, which shrink if one takes more than 250 ms.
 - **To compare or rule out the ray tracing cores,** set `BLOODSHOT_RAY_QUERY=0`. With that and
   `BLOODSHOT_GPU_DENOISE=0`, frame hashes match the ones from before both changes. With
   `BLOODSHOT_GPU_INFO=1`, `trace:` lines say `rays=hardware` or `rays=shader`, and whether the
@@ -132,21 +136,19 @@ typeface.
 
 - **Check path-traced glass by eye.** Most of the failing tests below cover glass, nested
   transparent objects and caustics in the Linux path tracer.
-- **`./scripts/bloodshot check` doesn't pass.** It stops at the test step with 2,386 of 2,413
-  tests passing. Unmodified upstream fails the same 27 tests on the same machine, plus two
-  that pass here. Upstream's CI doesn't run these GPU tests on Linux.
+- **`./scripts/bloodshot check` doesn't pass.** It stops at the test step with 2,444 of 2,468
+  tests passing. All 24 failures also failed on the unmodified upstream version this fork
+  started from, on the same machine. Upstream's CI doesn't run these GPU tests on Linux.
 
   | Area | Failing tests |
   |---|---|
   | Path tracer | 21 |
-  | Custom shader stamps | 3 |
-  | Text, canvas and project generator | 3 |
+  | Custom shader stamps | 1 |
+  | Canvas and project generator | 2 |
 
   Every other step of the check passes.
-- **Some shader stamps don't compile or run.** The built-in `orb` stamp uses Metal syntax
-  that Bloodshot's Linux translator doesn't support. One water simulation test fails with Ubuntu's
-  `glslc` 2023.8 but passes with 2026.5. If a stamp fails, try putting a newer `glslc` first on
-  your `PATH`.
+- **Some shader stamps don't compile.** The built-in `orb` stamp uses Metal syntax that
+  Bloodshot's Linux translator doesn't support.
 - **The viewer window is untested.** `./scripts/view` builds, but the test machine had no display.
 - **There is no packaged arm64 Linux CLI.** Build from source as above.
 
@@ -162,7 +164,8 @@ typeface.
   share a single copy of FFmpeg and wgpu-native.
   After pulling a change to `scripts/patches/`, run `./scripts/linux-arm64-setup.sh --force`
   there. An older copy still works, but may lack ray tracing.
-- **Newer upstream changes.** Merge `dev` from `https://github.com/anomalyco/bloodshot`, then
-  rerun `setup`.
+- **Newer upstream changes.** This fork includes upstream up to `e9572c0` (27 December 2026).
+  For later ones, merge `dev` from `https://github.com/anomalyco/bloodshot`, then rerun
+  `setup`.
 - **Your own FFmpeg.** Set `BLOODSHOT_FFMPEG_ROOT` to a prefix with `include/`, `lib/` and `bin/`.
 - **Rebuild the dependencies.** Run `./scripts/linux-arm64-setup.sh --force`.

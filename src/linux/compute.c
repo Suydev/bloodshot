@@ -14,10 +14,14 @@ typedef struct {
   bool ok,poll;
 } Wait;
 
+static size_t view_len(WGPUStringView msg) {
+  return msg.data ? (msg.length==WGPU_STRLEN ? strlen(msg.data) : msg.length) : 0;
+}
 static void explain(Compute *g,WGPUStringView msg,const char *reason) {
-  if (!g->error[0])
-    snprintf(g->error,sizeof g->error,"%s%.*s",reason,
-             (int)(msg.length<sizeof g->error ? msg.length : sizeof g->error),msg.data ? msg.data : "");
+  if (g->error[0]) return;
+  size_t len=view_len(msg);
+  if (len>=sizeof g->error) len=sizeof g->error-1;
+  snprintf(g->error,sizeof g->error,"%s%.*s",reason,(int)len,msg.data ? msg.data : "");
 }
 static void finish(Wait *w,bool ok,WGPUStringView msg,const char *reason) {
   w->ok=ok;
@@ -38,6 +42,10 @@ typedef struct {
   Compute gpu;
   atomic_int lost; // 0 = live, 1 = recording message, 2 = latched
   char lost_msg[sizeof ((Compute *)0)->error];
+  // wgpu-native v29 rejects the internal error-scope filter, so driver-level
+  // internal errors only arrive through the uncaptured callback.
+  atomic_int uncaptured; // 0 = none, 1 = recording message, 2 = latched
+  char uncaptured_msg[sizeof ((Compute *)0)->error];
 } ComputeSlot;
 static _Thread_local ComputeSlot tls_compute;
 static bool is_lost(Compute *gpu) {
@@ -48,6 +56,19 @@ static bool is_lost(Compute *gpu) {
     memcpy(gpu->error,tls_compute.lost_msg,sizeof gpu->error);
   else if (!gpu->error[0])
     strcpy(gpu->error,"wgpu compute device lost");
+  return true;
+}
+static bool take_uncaptured(Compute *gpu) {
+  if (gpu!=&tls_compute.gpu) return false;
+  int st=atomic_load_explicit(&tls_compute.uncaptured,memory_order_acquire);
+  if (!st) return false;
+  if (!gpu->error[0]) {
+    if (st==2 && tls_compute.uncaptured_msg[0])
+      memcpy(gpu->error,tls_compute.uncaptured_msg,sizeof gpu->error);
+    else
+      strcpy(gpu->error,"wgpu: uncaptured compute error");
+  }
+  if (st==2) atomic_store_explicit(&tls_compute.uncaptured,0,memory_order_release);
   return true;
 }
 static void adapter(WGPURequestAdapterStatus st,WGPUAdapter a,WGPUStringView msg,void *ctx,void *) {
@@ -84,8 +105,23 @@ static void device_lost(WGPUDevice const *,WGPUDeviceLostReason reason,WGPUStrin
   fprintf(stderr,"%s\n",slot->lost_msg);
   atomic_store_explicit(&slot->lost,2,memory_order_release);
 }
-static void uncaptured(WGPUDevice const *,WGPUErrorType,WGPUStringView m,void *,void *) {
-  fprintf(stderr,"wgpu compute: %.*s\n",(int)m.length,m.data ? m.data : "");
+static void uncaptured(WGPUDevice const *,WGPUErrorType type,WGPUStringView m,void *ctx,void *) {
+  if (type==WGPUErrorType_NoError) return;
+  size_t len=view_len(m);
+  fprintf(stderr,"wgpu compute: %.*s\n",(int)(len<4096 ? len : 4096),m.data ? m.data : "");
+  ComputeSlot *slot=ctx;
+  if (!slot) return;
+  int expected=0;
+  if (!atomic_compare_exchange_strong_explicit(&slot->uncaptured,&expected,1,memory_order_acq_rel,memory_order_acquire))
+    return;
+  if (len) {
+    size_t max_msg=sizeof slot->uncaptured_msg-7;
+    if (len>max_msg) len=max_msg;
+    snprintf(slot->uncaptured_msg,sizeof slot->uncaptured_msg,"wgpu: %.*s",(int)len,m.data);
+  } else {
+    snprintf(slot->uncaptured_msg,sizeof slot->uncaptured_msg,"wgpu: uncaptured error (type=%u)",(unsigned)type);
+  }
+  atomic_store_explicit(&slot->uncaptured,2,memory_order_release);
 }
 Compute *bs_compute(void) {
   Compute *g=&tls_compute.gpu;
@@ -95,7 +131,12 @@ Compute *bs_compute(void) {
     if (g->instance) { wgpuInstanceRelease(g->instance); g->instance=NULL; }
     return g;
   }
-  if (g->device) { g->error[0]=0; return g; }
+  if (g->device) {
+    g->error[0]=0;
+    int latched=2;
+    atomic_compare_exchange_strong_explicit(&tls_compute.uncaptured,&latched,0,memory_order_acq_rel,memory_order_acquire);
+    return g;
+  }
   if (g->error[0]) return g;
   WGPUInstanceDescriptor desc;
   WGPUInstanceExtras extras;
@@ -104,6 +145,7 @@ Compute *bs_compute(void) {
   if (!g->instance) { strcpy(g->error,"cannot initialize wgpu"); return g; }
   WGPURequestAdapterOptions options=WGPU_REQUEST_ADAPTER_OPTIONS_INIT;
   options.backendType=WGPUBackendType_Vulkan;
+  options.powerPreference=WGPUPowerPreference_HighPerformance;
   Wait w={.gpu=g};
   WGPURequestAdapterCallbackInfo acb=WGPU_REQUEST_ADAPTER_CALLBACK_INFO_INIT;
   acb.mode=WGPUCallbackMode_AllowSpontaneous;
@@ -113,10 +155,14 @@ Compute *bs_compute(void) {
   WGPUAdapterInfo info=WGPU_ADAPTER_INFO_INIT;
   if (wgpuAdapterGetInfo(w.adapter,&info)==WGPUStatus_Success) {
     g->software=info.adapterType==WGPUAdapterType_CPU;
+    // Cap device/description slices so the trailing ", type=%u" is never cut off.
+    size_t dev_len=view_len(info.device),desc_len=view_len(info.description);
+    if (dev_len>112) dev_len=112;
+    if (desc_len>104) desc_len=104;
     snprintf(g->adapter,sizeof g->adapter,"%s %.*s (%.*s), type=%u%s",
              info.backendType==WGPUBackendType_Vulkan ? "Vulkan" : "wgpu",
-             (int)info.device.length,info.device.data ? info.device.data : "",
-             (int)info.description.length,info.description.data ? info.description.data : "",
+             (int)dev_len,info.device.data ? info.device.data : "",
+             (int)desc_len,info.description.data ? info.description.data : "",
              info.adapterType,g->software ? " CPU" : "");
     wgpuAdapterInfoFreeMembers(info);
     if (getenv("BLOODSHOT_GPU_INFO")) fprintf(stderr,"compute: %s\n",g->adapter);
@@ -126,6 +172,7 @@ Compute *bs_compute(void) {
   dd.deviceLostCallbackInfo.callback=device_lost;
   dd.deviceLostCallbackInfo.userdata1=&tls_compute;
   dd.uncapturedErrorCallbackInfo.callback=uncaptured;
+  dd.uncapturedErrorCallbackInfo.userdata1=&tls_compute;
   WGPURequestDeviceCallbackInfo dcb=WGPU_REQUEST_DEVICE_CALLBACK_INFO_INIT;
   dcb.mode=WGPUCallbackMode_AllowSpontaneous;
   dcb.callback=device; dcb.userdata1=&w;
@@ -156,6 +203,7 @@ done:
 }
 #else
 static bool is_lost(Compute *) { return false; }
+static bool take_uncaptured(Compute *) { return false; }
 #endif
 static void checked(WGPUPopErrorScopeStatus status,WGPUErrorType type,WGPUStringView m,void *ctx,void *) {
   finish(ctx,status==WGPUPopErrorScopeStatus_Success && type==WGPUErrorType_NoError,m,"wgpu: ");
@@ -176,7 +224,9 @@ bool bs_pop(Compute *gpu) {
     wgpuDevicePopErrorScope(gpu->device,cb);
     if (!wait(&w)) ok=false;
   }
-  return ok && !is_lost(gpu);
+  bool lost=is_lost(gpu);
+  bool uncap=take_uncaptured(gpu);
+  return ok && !lost && !uncap;
 }
 // Takes over the module and the error scopes pushed before its creation.
 static WGPUComputePipeline arm(Compute *gpu,WGPUShaderModule m,const char *entry) {
@@ -299,17 +349,25 @@ static bool settle(Compute *g,WGPUBuffer staging,WGPUMapMode mode,size_t total) 
   mc.mode=g->instance ? WGPUCallbackMode_AllowProcessEvents : WGPUCallbackMode_AllowSpontaneous;
   mc.callback=mapped; mc.userdata1=&w;
   wgpuBufferMapAsync(staging,mode,0,total,mc);
-  return wait(&w);
+  if (wait(&w)) return true;
+  if (w.ok) wgpuBufferUnmap(staging);
+  return false;
 }
 // Submit `enc` and wait until the first `total` bytes of `staging` are readable.
 static const void *map(Compute *g,WGPUCommandEncoder enc,Storage staging,size_t total) {
   WGPUCommandBuffer cb=wgpuCommandEncoderFinish(enc,NULL);
-  if (!cb) return NULL;
+  if (!cb) {
+    if (!g->error[0]) strcpy(g->error,"wgpu readback failed: cannot finish command encoder");
+    return NULL;
+  }
   wgpuQueueSubmit(g->queue,1,&cb);
   wgpuCommandBufferRelease(cb);
   if (!settle(g,staging.handle,WGPUMapMode_Read,total)) return NULL;
   const void *p=wgpuBufferGetConstMappedRange(staging.handle,0,total);
-  if (!p) wgpuBufferUnmap(staging.handle);
+  if (!p) {
+    if (!g->error[0]) strcpy(g->error,"wgpu readback failed: null mapped range");
+    wgpuBufferUnmap(staging.handle);
+  }
   return p;
 }
 // Read in place, then hand the staging buffer back with bs_unmap.
@@ -351,7 +409,7 @@ bool bs_read_rect(Compute *g,WGPUCommandEncoder enc,Storage from,Storage staging
   else for (unsigned r=0;r<rows;r++)
     memcpy(dst+(y_off+r)*row_bytes+x_off,p+(size_t)r*copy_bytes,copy_bytes);
   bs_unmap(staging);
-  return true;
+  return !is_lost(g);
 }
 bool bs_read(Compute *g,WGPUCommandEncoder enc,Storage from,Storage staging,void *result,size_t n) {
   return bs_read_rect(g,enc,from,staging,result,n,0,0,n,1);
