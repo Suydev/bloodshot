@@ -242,6 +242,7 @@ priv fn run_cli_render<Rig: Painter>(
         transparent: opts_cli.transparent
         verify_before_render: !resolved.no_verify
         check_lufs: !no_audio
+        strict_audio_qa: opts_cli.strict_audio_qa
         audio_skip_ns
         frame_hashes: opts_cli.frame_hashes
         log_progress: true
@@ -453,6 +454,7 @@ pub fn run_scene_cli<Rig: Painter>(scene: Scene<Rig>, move opts_cli: FilmCli) ->
             }
             let vcfg = VerifyConfig {
                 check_audio: !no_audio, fail_fast: opts_cli.fail_fast,
+                strict_audio_qa: opts_cli.strict_audio_qa,
                 from_frame, to_frame,
                 audio_qa: AudioQaConfig { is_loop: opts_cli.temporal_loop, ..AudioQaConfig.default() },
                 ..VerifyConfig.default()
@@ -524,7 +526,12 @@ pub fn run_scene_cli<Rig: Painter>(scene: Scene<Rig>, move opts_cli: FilmCli) ->
             return 0u8
         }
 
-        let preview_cfg = VerifyConfig { check_audio: !no_audio, fail_fast: opts_cli.fail_fast, ..VerifyConfig.default() }
+        let preview_cfg = VerifyConfig {
+            check_audio: !no_audio, fail_fast: opts_cli.fail_fast,
+            strict_audio_qa: opts_cli.strict_audio_qa,
+            audio_qa: AudioQaConfig { is_loop: opts_cli.temporal_loop, ..AudioQaConfig.default() },
+            ..VerifyConfig.default()
+        }
         if opts_cli.preview {
             run_preview(scene, spec, preview_cfg)?
             return 0u8

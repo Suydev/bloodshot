@@ -78,6 +78,8 @@ pub struct FilmCli {
     pub to_at: Option<str>
     @cli.Command(long: "no-verify", help: "Skip pre-render CPU bloodshot.verify gate")
     pub no_verify: bool
+    @cli.Command(long: "strict-audio-qa", help: "Treat failed extended audio signal QA checks as --lint and pre-render verification failures")
+    pub strict_audio_qa: bool
     @cli.Command(long: "no-audio", help: "Omit audio tracks from rendered video and skip LUFS check")
     pub no_audio: bool
     @cli.Command(long: "audio-out", help: "Write the film's mixed 48 kHz stereo PCM WAV to path without rendering video")

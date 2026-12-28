@@ -515,6 +515,33 @@ test "bloodshot.runner: --lint --loop checks cyclic audio seam instead of SOF/EO
         assert !verify_with_spec(sc_clean, sc_clean.spec, SfText {}, strict_plain)?.clean()
         assert verify_with_spec(sc_clean, sc_clean.spec, SfText {}, strict_loop)?.clean()
         assert !verify_with_spec(sc_chopped, sc_chopped.spec, SfText {}, strict_loop)?.clean()
+
+        // CLI --strict-audio-qa gates --lint exit status and clean flag while preserving --loop and --no-audio.
+        let .Ok(cli_strict) = parse_request(["--lint", "--strict-audio-qa", "--json"]) else { assert false; return }
+        assert cli_strict.strict_audio_qa
+        std.sys.Stdio.Capture.clear_stdout()
+        assert run_scene_cli(sc_clean, move cli_strict) == 1u8
+        let out_strict = std.sys.Stdio.Capture.stdout_text() ?? ""
+        assert out_strict.contains("\"clean\":false")
+        assert out_strict.contains("\"audio_qa\":{\"passed\":false")
+
+        let .Ok(cli_strict_loop) = parse_request(["--lint", "--loop", "--strict-audio-qa", "--json"]) else { assert false; return }
+        std.sys.Stdio.Capture.clear_stdout()
+        assert run_scene_cli(sc_clean, move cli_strict_loop) == 0u8
+        let out_strict_loop = std.sys.Stdio.Capture.stdout_text() ?? ""
+        assert out_strict_loop.contains("\"clean\":true")
+        assert out_strict_loop.contains("\"audio_qa\":{\"passed\":true")
+
+        let .Ok(cli_strict_bad) = parse_request(["--lint", "--loop", "--strict-audio-qa", "--json"]) else { assert false; return }
+        std.sys.Stdio.Capture.clear_stdout()
+        assert run_scene_cli(sc_chopped, move cli_strict_bad) == 1u8
+        let out_strict_bad = std.sys.Stdio.Capture.stdout_text() ?? ""
+        assert out_strict_bad.contains("\"clean\":false")
+        assert out_strict_bad.contains("\"audio_qa\":{\"passed\":false")
+
+        let .Ok(cli_strict_silent) = parse_request(["--lint", "--strict-audio-qa", "--no-audio", "--json"]) else { assert false; return }
+        std.sys.Stdio.Capture.clear_stdout()
+        assert run_scene_cli(sc_chopped, move cli_strict_silent) == 0u8
     }
 }
 
