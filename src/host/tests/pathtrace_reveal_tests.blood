@@ -237,7 +237,7 @@ test "bloodshot.gpu: PassReveal3D rejects invalid parameters" {
         let bad_wc = pass_reveal_pack(PassReveal3D { mode: .Wireframe, radius: 1.0, wire_color: v3(0.0, -0.1, 0.0) })
         assert Host.canvas_pass_reveal(bad_wc) == 0
         let bad_mode = pass_reveal_pack(PassReveal3D { mode: .Clay, radius: 1.0 })
-        bad_mode[7] = 8.0
+        bad_mode[7] = 9.0
         assert Host.canvas_pass_reveal(bad_mode) == 0
         bad_mode[7] = 1.5
         assert Host.canvas_pass_reveal(bad_mode) == 0
