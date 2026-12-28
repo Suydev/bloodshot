@@ -1,0 +1,50 @@
+/// Unit tests for `CutPlane` and `Mesh3D.slice_plane` (solid and hollow section capping).
+namespace bloodshot
+
+test "bloodshot.mesh: slice_plane clips box and seals section cap with outward normal" {
+    let m = Mesh3D {}
+    m.push_box(v3(-1.0, -1.0, -1.0), v3(1.0, 1.0, 1.0), 1.0)
+    let plane = CutPlane.at(v3(0.0, 0.0, 0.0), v3(0.0, 0.0, 1.0))
+    let sliced = m.slice_plane(plane, true)
+    assert sliced.shell.indices.len() > 0
+    assert sliced.cap.indices.len() >= 6
+    assert sliced.seam_loops == 1u32
+
+    for p in sliced.shell.positions {
+        assert p.z >= -1.0e-3
+    }
+    for i in 0..sliced.cap.positions.len() {
+        assert std.f32.abs(sliced.cap.positions[i].z) < 1.0e-3
+        assert sliced.cap.normals[i].z < -0.99
+    }
+}
+
+test "bloodshot.mesh: slice_plane caps hollow cylinder annulus with two nested loops" {
+    let tube = Mesh3D.arc_shell(ArcShellOptions {
+        r_inner: 0.5, r_outer: 1.0, height: 2.0, start_rad: 0.0, sweep_rad: std.f32.TAU, segments: 32
+    })
+    let plane = CutPlane.at(v3(0.0, 0.0, 0.0), v3(0.0, 1.0, 0.0))
+    let sliced = tube.slice_plane(plane, true)
+    assert sliced.seam_loops == 2u32
+    assert sliced.cap.indices.len() >= 18
+
+    let area = 0.0
+    let tris = sliced.cap.indices.len() / 3
+    for t in 0..tris {
+        let a = sliced.cap.positions[sliced.cap.indices[3 * t].to_u64()]
+        let b = sliced.cap.positions[sliced.cap.indices[3 * t + 1].to_u64()]
+        let c = sliced.cap.positions[sliced.cap.indices[3 * t + 2].to_u64()]
+        area += b.sub(a).cross(c.sub(a)).length().to_f64() * 0.5
+    }
+    assert area > 2.25 && area < 2.45
+}
+
+test "bloodshot.mesh: cut_plane sweep interpolates progress and clamps" {
+    let p0 = CutPlane.sweep(v3(-1.0, 0.0, 0.0), v3(1.0, 0.0, 0.0), 0.25)
+    assert std.f32.abs(p0.origin.x - (-0.5)) < 1.0e-5
+    assert std.f32.abs(p0.normal.x - 1.0) < 1.0e-5
+    assert std.f32.abs(p0.signed_distance(v3(0.0, 0.0, 0.0)) - 0.5) < 1.0e-5
+
+    let p_clamp = CutPlane.sweep(v3(-1.0, 0.0, 0.0), v3(1.0, 0.0, 0.0), 2.5)
+    assert std.f32.abs(p_clamp.origin.x - 1.0) < 1.0e-5
+}

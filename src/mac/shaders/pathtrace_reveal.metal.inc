@@ -39,7 +39,7 @@ struct RevealUniform {
     float4 plane;  // xyz = unit plane normal, w = planar (1/0)
     float4 edge;   // rgb = HDR edge color, w = edge width (m)
     float4 wire;   // rgb = HDR wire color, w = wire width (px)
-    float4 params; // x = band_width, y = depth_scale, z = strength, w = mode (1..7)
+    float4 params; // x = band_width, y = depth_scale, z = strength, w = mode (1..8)
 };
 
 // Mirrors BS_SPAN_* in src/gpu/pathtrace_draw_abi.h (checked by tools/layouts/constants.blood;
@@ -309,6 +309,8 @@ kernel void pass_reveal(acceleration_structure<REVEAL_TAGS> tree [[buffer(0)]],
         } else {
             pass_rgb = w_wire * wire_rgb + w_clay * clay_rgb + w_norm * norm_rgb;
         }
+    } else if (mode == 8u) {
+        pass_rgb = beauty;
     }
 
     float strength = saturate(u.params.z);

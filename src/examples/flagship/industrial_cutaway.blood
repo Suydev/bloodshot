@@ -1,0 +1,295 @@
+/// Industrial Cutaway. Showcases CAD mesh repair, geometric 3D plane slicing
+/// with watertight section capping, hardware MetalRT luminous cutaway scanline,
+/// staged exploded teardown, collision-free Knolling flat-lay, calibrated studio
+/// presets, and 3D-projected zero-crossing Chinese callout leader lines.
+namespace bloodshot.industrial_cutaway
+
+priv const FONT_CJK: u8 = 16u8
+
+priv fn v(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
+
+@derive(Copy)
+priv struct Settings {
+    studio_dark: bool
+    spp: u32
+}
+
+priv fn controls(mut params: bloodshot.FilmParams) -> Settings fails { bloodshot.Error } {
+    let dark = params.float(bloodshot.FloatParam {
+        name: "studio_dark", domain: .Look, initial: 0.0, min: 0.0, max: 1.0
+        help: "0 = CommercialWhite studio, 1 = ScienceSlate dark studio"
+    })?
+    let spp = params.float(bloodshot.FloatParam {
+        name: "spp", domain: .Look, initial: 32.0, min: 8.0, max: 128.0
+        help: "MetalRT path-tracing samples per pixel"
+    })?
+    Settings { studio_dark: dark >= 0.5, spp: spp.to_u32() }
+}
+
+pub struct Showcase {
+    priv settings: Settings
+    priv housing_shell: bloodshot.MeshId
+    priv housing_cap: bloodshot.MeshId
+    priv ceramic_core: bloodshot.MeshId
+    priv copper_clamp: bloodshot.MeshId
+    priv pull_rod: bloodshot.MeshId
+    priv top_nut: bloodshot.MeshId
+    priv sweep: bloodshot.MeshId
+    priv card: bloodshot.MeshId
+    priv parts: [bloodshot.TeardownPart; 5]
+}
+
+priv fn build_housing() -> bloodshot.Mesh3D {
+    // Hollow industrial epoxy insulator body with outer sheds & inner cavity.
+    let shell = bloodshot.Mesh3D.arc_shell(bloodshot.ArcShellOptions {
+        r_inner: 0.42, r_outer: 0.68, height: 2.35, start_rad: 0.0, sweep_rad: std.f32.TAU, segments: 64
+    })
+    let xf = bloodshot.Transform3D.at(v(0.0, 1.35, 0.0))
+    bloodshot.mesh_transform(mut shell, xf)
+    // Run automatic CAD repair to weld seam vertices and compute crisp creased normals.
+    let (repaired, _) = shell.repair(bloodshot.MeshRepairOptions {
+        weld_epsilon: 2.5e-4, max_hole_edges: 64u32, crease_deg: 38.0
+    })
+    repaired
+}
+
+priv fn build_core() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D.cylinder(0.34, 1.10, 48, true)
+    bloodshot.mesh_transform(mut m, bloodshot.Transform3D.at(v(0.0, 1.65, 0.0)))
+    m
+}
+
+priv fn build_clamp() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D.slab(v(0.56, 0.34, 0.44), 0.04)
+    bloodshot.mesh_transform(mut m, bloodshot.Transform3D.at(v(0.0, 0.88, 0.0)))
+    m
+}
+
+priv fn build_pull_rod() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D.lathe([
+        bloodshot.profile3d(0.0, 0.02), bloodshot.profile3d(0.055, 0.02), bloodshot.profile3d(0.055, 0.32)
+        bloodshot.profile3d(0.14, 0.32), bloodshot.profile3d(0.14, 0.44), bloodshot.profile3d(0.22, 0.44)
+        bloodshot.profile3d(0.22, 0.49), bloodshot.profile3d(0.16, 0.51), bloodshot.profile3d(0.22, 0.54)
+        bloodshot.profile3d(0.22, 0.59), bloodshot.profile3d(0.16, 0.61), bloodshot.profile3d(0.22, 0.64)
+        bloodshot.profile3d(0.22, 0.69), bloodshot.profile3d(0.10, 0.72), bloodshot.profile3d(0.10, 0.86)
+        bloodshot.profile3d(0.0, 0.86)
+    ], 48)
+    m
+}
+
+priv fn build_top_nut() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D.hex_nut(0.76, 0.28, 0.20, 0.03)
+    bloodshot.mesh_transform(mut m, bloodshot.Transform3D.at(v(0.0, 2.66, 0.0)))
+    m
+}
+
+priv fn camera_at(t_s: f32) -> bloodshot.Camera3D {
+    if t_s < 2.0 {
+        // Shot 1: Cutaway + glowing scanline + 3D Chinese callouts.
+        let ang = -0.30 + 0.12 * (t_s / 2.0)
+        let eye = v(6.9 * std.f32.sin(ang), 1.60, 6.9 * std.f32.cos(ang))
+        let aim = v(0.0, 1.44, 0.0)
+        bloodshot.Camera3D.photograph(eye, aim, aim.sub(eye).length(), 0.24, 0.50, 8.0)
+    } else if t_s < 4.0 {
+        // Shot 2: Staged axial exploded view.
+        let u = ui.clamp01((t_s - 2.0) / 2.0)
+        let eye = v(-2.4 + 0.8 * u, 2.35, 7.6 + 0.6 * u)
+        let aim = v(0.0, 1.65, 0.0)
+        bloodshot.Camera3D.photograph(eye, aim, aim.sub(eye).length(), 0.24, 0.46, 8.0)
+    } else {
+        // Shot 3: High 3/4 Knolling flat-lay overview.
+        let eye = v(0.0, 6.4, 5.2)
+        let aim = v(0.0, 0.45, 0.0)
+        bloodshot.Camera3D.photograph(eye, aim, aim.sub(eye).length(), 0.24, 0.46, 8.0)
+    }
+}
+
+priv fn expose(r: Showcase, t_s: f32, mut s: bloodshot.Scene3D, open: bloodshot.Camera3D, close: bloodshot.Camera3D) {
+    let preset = if r.settings.studio_dark { bloodshot.StudioPreset.ScienceSlate } else { bloodshot.StudioPreset.CommercialWhite }
+    let studio = bloodshot.StudioSetup { preset, subject_center: v(0.0, 1.35, 0.0), subject_radius: 2.2, floor_y: 0.0 }
+    let trace = studio.trace(r.settings.spp)
+    let trace_with_scan = if t_s < 2.0 {
+        let sweep = bloodshot.CutPlane.sweep(v(0.0, 0.2, 0.0), v(0.0, 2.5, 0.0), ui.clamp01(t_s / 1.8))
+        bloodshot.Trace3D {
+            pass_reveal: bloodshot.PassReveal3D.cutaway_line(
+                sweep.origin, sweep.normal, 0.0, 0.055, v(5.0, 0.55, 0.25)
+            )
+            ..trace
+        }
+    } else {
+        trace
+    }
+    s.begin_shutter(open, close, trace_with_scan)
+    s.apply_studio(r.sweep, r.card, studio)
+
+    let epoxy = bloodshot.Material3D {
+        albedo: v(0.56, 0.028, 0.018), roughness: 0.22, base_ior: 1.52
+        clearcoat: 0.58, coat_roughness: 0.14
+    }
+    let section_cap = bloodshot.Material3D {
+        albedo: v(0.66, 0.052, 0.032), roughness: 0.52, clearcoat: 0.04
+    }
+    let ceramic = bloodshot.Material3D {
+        albedo: v(0.90, 0.89, 0.86), roughness: 0.18, clearcoat: 0.55
+    }
+    let copper = bloodshot.Material3D {
+        albedo: v(0.84, 0.46, 0.24), metallic: 0.94, roughness: 0.24
+    }
+    let steel = bloodshot.Material3D {
+        albedo: v(0.68, 0.72, 0.76), metallic: 0.88, roughness: 0.26
+    }
+    let alloy = bloodshot.Material3D {
+        albedo: v(0.46, 0.50, 0.56), metallic: 0.72, roughness: 0.32
+    }
+
+    let poses = if t_s < 2.0 {
+        bloodshot.teardown_staged_explode(r.parts, 0.0, 0.25)
+    } else if t_s < 4.0 {
+        let p = ui.clamp01((t_s - 2.0) / 1.5)
+        bloodshot.teardown_staged_explode(r.parts, p, 0.35)
+    } else {
+        let knoll = bloodshot.teardown_knolling_poses(r.parts, bloodshot.KnollingOptions {
+            cols: 5u32, gap: 0.45, floor_y: 0.0, origin: v(0.0, 0.0, 0.0)
+        })
+        let p = ui.clamp01((t_s - 4.0) / 1.0)
+        let exp = bloodshot.teardown_staged_explode(r.parts, 1.0, 0.35)
+        let blended = Vec.with_capacity<bloodshot.Transform3D>(5)
+        for i in 0..5u64 {
+            blended.push(bloodshot.teardown_blend_pose(exp[i], knoll[i], p))
+        }
+        blended
+    }
+
+    s.instance(r.housing_shell, poses[0], epoxy)
+    s.instance(r.housing_cap, poses[0], section_cap)
+    s.instance(r.ceramic_core, poses[1], ceramic)
+    s.instance(r.copper_clamp, poses[2], copper)
+    s.instance(r.pull_rod, poses[3], alloy)
+    s.instance(r.top_nut, poses[4], steel)
+}
+
+impl bloodshot.Painter for Showcase {
+    fn draw(r: Showcase, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut view: ui.View<bloodshot.PreviewMsg>) {
+        view.stack("industrial cutaway", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut vw =>
+            let t = bloodshot.secs(sample.t_ns)
+            let open = camera_at(t)
+            let close = camera_at(t + stage.shutter_s)
+            expose(r, t, mut stage.scene3d, open, close)
+
+            if t < 2.0 {
+                let finder = open.finder(stage.canvas.w / stage.canvas.h)
+                let anchors = [
+                    bloodshot.CalloutAnchor { key: "nut", label: "顶盖锁紧螺母", world: v(0.25, 2.66, 0.15) }
+                    bloodshot.CalloutAnchor { key: "core", label: "内嵌真空灭弧室", world: v(0.32, 1.72, 0.10) }
+                    bloodshot.CalloutAnchor { key: "shell", label: "环氧固封外壳（剖面）", world: v(-0.62, 1.55, 0.05) }
+                    bloodshot.CalloutAnchor { key: "clamp", label: "导电铜夹块", world: v(0.26, 0.88, 0.12) }
+                    bloodshot.CalloutAnchor { key: "rod", label: "绝缘波纹拉杆", world: v(-0.18, 0.56, 0.10) }
+                ]
+                let opts = bloodshot.CalloutOptions {
+                    canvas_w: stage.canvas.w
+                    canvas_h: stage.canvas.h
+                    font_face: FONT_CJK
+                    font_size: 22.0
+                    min_gap: 64.0
+                    ink_color: if r.settings.studio_dark {
+                        ui.Color { r: 0.94, g: 0.96, b: 0.98, a: 1.0 }
+                    } else {
+                        ui.Color { r: 0.12, g: 0.14, b: 0.18, a: 1.0 }
+                    }
+                    pill_fill: if r.settings.studio_dark {
+                        ui.Color { r: 0.08, g: 0.10, b: 0.14, a: 0.86 }
+                    } else {
+                        ui.Color { r: 0.98, g: 0.98, b: 0.99, a: 0.92 }
+                    }
+                }
+                let placed = bloodshot.solve_callouts(anchors, finder, opts)
+                let sk = bloodshot.Sketch.new()
+                bloodshot.paint_callout_leaders(placed.view_of(), opts, mut sk)
+                vw.canvas("callout_leaders", ui.Size { w: stage.canvas.w, h: stage.canvas.h }, { mut c, _ =>
+                    let _ = bloodshot.paint_sketch(sk, mut c)
+                })
+                bloodshot.draw_callout_labels(placed.view_of(), opts, mut vw, mut stage)
+            }
+            stage.set_cinema_grade(bloodshot.gpu.CinemaGrade {
+                log_contrast: 1.04, bloom_threshold: 1.35, bloom_intensity: 0.055
+                bloom_radius_px: 20.0, vignette: 0.10
+            })
+        }
+    }
+}
+
+priv fn film(settings: Settings) -> bloodshot.Scene<Showcase> fails { bloodshot.Error } {
+    let g = bloodshot.Geometry3D {}
+    let housing = build_housing()
+    // Slice housing along Z = 0 keeping Z <= 0 (back half) so the front interior opens cleanly.
+    let cut = housing.slice_plane(bloodshot.CutPlane.at(v(0.0, 1.35, 0.0), v(0.0, 0.0, -1.0)), true)
+    let core = build_core()
+    let clamp = build_clamp()
+    let rod = build_pull_rod()
+    let nut = build_top_nut()
+
+    let parts = [
+        bloodshot.TeardownPart.from_mesh(cut.shell, v(0.0, 0.0, -1.0), 1.3, 0u32)
+        bloodshot.TeardownPart.from_mesh(core, v(0.0, 1.0, 0.0), 0.75, 1u32)
+        bloodshot.TeardownPart.from_mesh(clamp, v(1.0, 0.0, 0.0), 1.15, 2u32)
+        bloodshot.TeardownPart.from_mesh(rod, v(-1.0, 0.15, 0.4), 1.10, 2u32)
+        bloodshot.TeardownPart.from_mesh(nut, v(0.0, 1.0, 0.0), 1.45, 0u32)
+    ]
+
+    let rig = Showcase {
+        settings
+        housing_shell: g.add(move cut.shell)
+        housing_cap: g.add(move cut.cap)
+        ceramic_core: g.add(move core)
+        copper_clamp: g.add(move clamp)
+        pull_rod: g.add(move rod)
+        top_nut: g.add(move nut)
+        sweep: g.add(bloodshot.Mesh3D.cyclorama(28.0, 10.0, -10.0, 3.6, 12.0))
+        card: g.add(bloodshot.Mesh3D.panel())
+        parts
+    }
+    let seq = bloodshot.Seq.new()
+    let _ = seq.beat("Cutaway")
+    seq.seek(bloodshot.ms(2000))
+    let _ = seq.beat("Explode")
+    seq.seek(bloodshot.ms(4000))
+    let _ = seq.beat("Knolling")
+    seq.seek(bloodshot.ms(6000))
+
+    bloodshot.Scene<Showcase> {
+        title: "Industrial Cutaway"
+        duration_ns: bloodshot.ms(6000)
+        rig: move rig
+        geometry: move g
+        spec: bloodshot.CanvasSpec.hd1080p60()
+        tl: seq.compile_timeline()?
+        audio: []
+        fonts: [bloodshot.FontSpec { slot: FONT_CJK, spec: "PingFang SC", weight: 2u8 }]
+        cuts: [bloodshot.ms(2000), bloodshot.ms(4000)]
+    }
+}
+
+priv fn default_settings() -> Settings {
+    Settings { studio_dark: false, spp: 32u32 }
+}
+
+priv fn bind_controls(mut p: bloodshot.FilmParams) -> Result<Settings, bloodshot.Error> {
+    try { .Ok(controls(mut p)?) } catch { e => .Err(e) }
+}
+
+priv fn build_film(s: Settings) -> Result<bloodshot.Scene<Showcase>, bloodshot.Error> {
+    try { .Ok(film(s)?) } catch { e => .Err(e) }
+}
+
+pub fn run(args: Vec<str>) -> u8 needs {
+    std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio, std.sys.Clock,
+    ui.WindowHost, bloodshot.Host, bloodshot.TextHost
+} {
+    bloodshot.run_parametric_cli(args, bind_controls, build_film)
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } {
+        run(std.os.args())
+    }
+}

@@ -1,0 +1,324 @@
+/// Industrial CAD mesh repair: spatial vertex welding, degenerate triangle
+/// pruning, open boundary-loop extraction, automatic ear-clip hole filling up
+/// to a caller-chosen edge cap, and dihedral crease-angle normal recomputation.
+namespace bloodshot
+
+/// Parameters for `Mesh3D.repair`.
+@derive(Copy)
+pub struct MeshRepairOptions {
+    /// Euclidean merge radius for welding split CAD fillet vertices (`<= 0` skips welding).
+    pub weld_epsilon: f32 = 2.5e-4
+    /// Maximum boundary-loop edge count closed automatically (`0` disables hole filling;
+    /// keep larger open bores/mounting sockets intact by capping below their rim count).
+    pub max_hole_edges: u32 = 64u32
+    /// Dihedral crease angle in degrees passed to `Mesh3D.creased_normals` (`>= 180` = all smooth).
+    pub crease_deg: f32 = 38.0
+    /// Drop collapsed or zero-area sliver triangles.
+    pub remove_degenerate: bool = true
+    /// Recompute area-weighted dihedral smooth normals after repair.
+    pub recompute_normals: bool = true
+}
+
+/// Counts recorded by `Mesh3D.repair`.
+@derive(Copy, Eq, Show)
+pub struct MeshRepairOutcome {
+    pub welded_vertices: u32 = 0u32
+    pub removed_degenerate: u32 = 0u32
+    pub holes_filled: u32 = 0u32
+    pub triangles_added: u32 = 0u32
+    pub remaining_boundary_edges: u32 = 0u32
+}
+
+@derive(Copy)
+priv struct BoundaryEdge {
+    priv a: u32
+    priv b: u32
+}
+
+@derive(Copy)
+priv struct HolePt2 {
+    priv x: f32
+    priv y: f32
+}
+
+// Reuses `directed_edge_key` from `mesh3d_hardsurface.blood`.
+
+priv fn collect_boundary_edges(indices: [u32]) -> Vec<BoundaryEdge> {
+    let tris = indices.len / 3
+    let half_counts: Map<u64, u32> = Map.with_capacity(tris * 3)
+    for t in 0..tris {
+        let i0 = indices[3 * t]
+        let i1 = indices[3 * t + 1]
+        let i2 = indices[3 * t + 2]
+        let keys = [directed_edge_key(i0, i1), directed_edge_key(i1, i2), directed_edge_key(i2, i0)]
+        for k in keys {
+            let cur = half_counts.lookup(k) ?? 0u32
+            half_counts.insert(k, cur + 1u32)
+        }
+    }
+    let out = Vec.new<BoundaryEdge>()
+    for t in 0..tris {
+        let i0 = indices[3 * t]
+        let i1 = indices[3 * t + 1]
+        let i2 = indices[3 * t + 2]
+        let pairs = [BoundaryEdge { a: i0, b: i1 }, BoundaryEdge { a: i1, b: i2 }, BoundaryEdge { a: i2, b: i0 }]
+        for e in pairs {
+            let opp = half_counts.lookup(directed_edge_key(e.b, e.a)) ?? 0u32
+            if opp == 0u32 {
+                out.push(e)
+            }
+        }
+    }
+    out
+}
+
+priv fn trace_boundary_loops(edges: [BoundaryEdge]) -> Vec<Vec<u32>> {
+    let n = edges.len
+    let used = Vec.with_capacity<bool>(n)
+    for _ in 0..n { used.push(false) }
+
+    // Map start vertex -> first edge index via linked next array for O(N) chaining.
+    let head: Map<u32, u64> = Map.with_capacity(n)
+    let next = Vec.with_capacity<u64>(n)
+    for i in 0..n {
+        let prev = head.lookup(edges[i].a) ?? n
+        next.push(prev)
+        head.insert(edges[i].a, i)
+    }
+
+    let loops = Vec.new<Vec<u32>>()
+    for start in 0..n {
+        if used[start] { continue }
+        used[start] = true
+        let chain = Vec.new<u32>()
+        let first_v = edges[start].a
+        let cur_v = edges[start].b
+        chain.push(first_v)
+
+        let closed = false
+        let guard = 0u64
+        while guard < n {
+            guard += 1
+            if cur_v == first_v {
+                closed = true
+                break
+            }
+            chain.push(cur_v)
+            let scan = head.lookup(cur_v) ?? n
+            let picked = n
+            while scan < n {
+                if !used[scan] {
+                    picked = scan
+                    break
+                }
+                scan = next[scan]
+            }
+            if picked == n { break }
+            used[picked] = true
+            cur_v = edges[picked].b
+        }
+        if closed && chain.len() >= 3 {
+            loops.push(move chain)
+        }
+    }
+    loops
+}
+
+/// Extract all closed open-boundary vertex loops from `mesh` (each loop is ordered
+/// along the mesh's existing half-edges; reversing a loop matches the missing face winding).
+pub fn Mesh3D.boundary_loops(mesh: Mesh3D) -> Vec<Vec<u32>> {
+    let edges = collect_boundary_edges(mesh.indices.view_of())
+    trace_boundary_loops(edges.view_of())
+}
+
+priv fn newell_normal(pts: [V3]) -> V3 {
+    let n = pts.len
+    let nx = 0.0; let ny = 0.0; let nz = 0.0
+    for i in 0..n {
+        let a = pts[i]
+        let b = pts[(i + 1) % n]
+        nx += (a.y.to_f64() - b.y.to_f64()) * (a.z.to_f64() + b.z.to_f64())
+        ny += (a.z.to_f64() - b.z.to_f64()) * (a.x.to_f64() + b.x.to_f64())
+        nz += (a.x.to_f64() - b.x.to_f64()) * (a.y.to_f64() + b.y.to_f64())
+    }
+    let len = std.f64.sqrt(nx * nx + ny * ny + nz * nz)
+    if len > 1.0e-18 && std.f64.is_finite(len) {
+        v3((nx / len).to_f32(), (ny / len).to_f32(), (nz / len).to_f32())
+    } else {
+        v3(0.0, 1.0, 0.0)
+    }
+}
+
+priv fn hole_cross2(a: HolePt2, b: HolePt2, c: HolePt2) -> f64 {
+    (b.x.to_f64() - a.x.to_f64()) * (c.y.to_f64() - a.y.to_f64())
+        - (b.y.to_f64() - a.y.to_f64()) * (c.x.to_f64() - a.x.to_f64())
+}
+
+priv fn hole_in_tri2(p: HolePt2, a: HolePt2, b: HolePt2, c: HolePt2) -> bool {
+    hole_cross2(a, b, p) >= -1.0e-9 && hole_cross2(b, c, p) >= -1.0e-9 && hole_cross2(c, a, p) >= -1.0e-9
+}
+
+/// Fill one closed boundary loop (ordered along existing half-edges `a -> b`)
+/// by triangulating the reversed polygon (`b -> a`) so newly created triangles
+/// share opposite half-edges and match the surrounding outward CCW winding.
+priv fn fill_boundary_loop(mut m: Mesh3D, loop_verts: [u32]) -> u32 {
+    let n = loop_verts.len
+    if n < 3 { return 0u32 }
+    // Reverse order so new triangles traverse opposite half-edges.
+    let ring = Vec.with_capacity<u32>(n)
+    let pts3 = Vec.with_capacity<V3>(n)
+    for k in 0..n {
+        let vi = loop_verts[n - 1 - k]
+        ring.push(vi)
+        pts3.push(m.positions[vi.to_u64()])
+    }
+    let normal = newell_normal(pts3.view_of())
+    let ref_v = if std.f32.abs(normal.y) < 0.95 { v3(0.0, 1.0, 0.0) } else { v3(1.0, 0.0, 0.0) }
+    let u = ref_v.cross(normal).unit()
+    let v = normal.cross(u)
+    let origin = pts3[0]
+
+    let pts2 = Vec.with_capacity<HolePt2>(n)
+    for k in 0..n {
+        let rel = pts3[k].sub(origin)
+        pts2.push(HolePt2 { x: rel.dot(u), y: rel.dot(v) })
+    }
+
+    // Ensure positive 2D orientation aligns with Newell normal.
+    let area2 = 0.0
+    for i in 0..n {
+        let j = (i + 1) % n
+        area2 += pts2[i].x.to_f64() * pts2[j].y.to_f64() - pts2[j].x.to_f64() * pts2[i].y.to_f64()
+    }
+    let ccw_sign = if area2 >= 0.0 { 1.0 } else { -1.0 }
+
+    let active = Vec.with_capacity<u64>(n)
+    for i in 0..n { active.push(i) }
+    let added = 0u32
+    let steps = 0u64
+    let limit = n * n + 8
+
+    while active.len() > 3 && steps < limit {
+        steps += 1
+        let k_len = active.len()
+        let clipped = for k in 0..k_len {
+            let ip = active[(k + k_len - 1) % k_len]
+            let ic = active[k]
+            let inext = active[(k + 1) % k_len]
+            let a = pts2[ip]; let b = pts2[ic]; let c = pts2[inext]
+            if hole_cross2(a, b, c) * ccw_sign <= 1.0e-10 { continue }
+            let empty = for j in 0..k_len {
+                let ij = active[j]
+                if ij == ip || ij == ic || ij == inext { continue }
+                let inside = if ccw_sign > 0.0 {
+                    hole_in_tri2(pts2[ij], a, b, c)
+                } else {
+                    hole_in_tri2(pts2[ij], a, c, b)
+                }
+                if inside { break false }
+            } else {
+                true
+            }
+            if empty {
+                m.indices.push(ring[ip])
+                m.indices.push(ring[ic])
+                m.indices.push(ring[inext])
+                let _ = active.remove(k) ?? 0u64
+                added += 1u32
+                break true
+            }
+        } else {
+            false
+        }
+        if !clipped {
+            m.indices.push(ring[active[0]])
+            m.indices.push(ring[active[1]])
+            m.indices.push(ring[active[2]])
+            let _ = active.remove(1) ?? 0u64
+            added += 1u32
+        }
+    }
+    if active.len() == 3 {
+        m.indices.push(ring[active[0]])
+        m.indices.push(ring[active[1]])
+        m.indices.push(ring[active[2]])
+        added += 1u32
+    }
+    added
+}
+
+/// Repair an imported CAD `Mesh3D`: weld split seam vertices, prune degenerate
+/// triangles, seal open pinhole/fillet loops up to `options.max_hole_edges`,
+/// and recompute smooth dihedral-creased normals.
+pub fn Mesh3D.repair(mesh: Mesh3D, options: MeshRepairOptions) -> (Mesh3D, MeshRepairOutcome) {
+    let nv0 = mesh.positions.len()
+    if nv0 == 0 || mesh.indices.len() < 3 || mesh.normals.len() != nv0 || mesh.uvs.len() != nv0 {
+        return (Mesh3D {}, MeshRepairOutcome {})
+    }
+    let tris0 = mesh.indices.len() / 3
+    let work = if options.weld_epsilon > 0.0 && std.f32.is_finite(options.weld_epsilon) {
+        mesh.welded(options.weld_epsilon)
+    } else {
+        mesh.clone()
+    }
+    let welded = if nv0 >= work.positions.len() { (nv0 - work.positions.len()).to_u32() } else { 0u32 }
+
+    let tris_post_weld = work.indices.len() / 3
+    let removed_deg = if tris0 >= tris_post_weld { (tris0 - tris_post_weld).to_u32() } else { 0u32 }
+    if options.remove_degenerate {
+        let kept = Vec.with_capacity<u32>(work.indices.len())
+        let tris = work.indices.len() / 3
+        let nv = work.positions.len()
+        for t in 0..tris {
+            let i0 = work.indices[3 * t]
+            let i1 = work.indices[3 * t + 1]
+            let i2 = work.indices[3 * t + 2]
+            if i0 == i1 || i1 == i2 || i2 == i0 ||
+               i0.to_u64() >= nv || i1.to_u64() >= nv || i2.to_u64() >= nv {
+                removed_deg += 1u32
+                continue
+            }
+            let p0 = work.positions[i0.to_u64()]
+            let p1 = work.positions[i1.to_u64()]
+            let p2 = work.positions[i2.to_u64()]
+            let area2 = p1.sub(p0).cross(p2.sub(p0)).length()
+            if !(area2 > 1.0e-12) || !std.f32.is_finite(area2) {
+                removed_deg += 1u32
+                continue
+            }
+            kept.push(i0); kept.push(i1); kept.push(i2)
+        }
+        work.indices = move kept
+    }
+
+    let holes_filled = 0u32
+    let triangles_added = 0u32
+    if options.max_hole_edges >= 3u32 {
+        let loops = work.boundary_loops()
+        for lp in loops {
+            let len = lp.len()
+            if len >= 3 && len <= options.max_hole_edges.to_u64() {
+                let added = fill_boundary_loop(mut work, lp.view_of())
+                if added > 0u32 {
+                    holes_filled += 1u32
+                    triangles_added += added
+                }
+            }
+        }
+    }
+
+    let rem_edges = collect_boundary_edges(work.indices.view_of()).len().to_u32()
+    let out = if options.recompute_normals {
+        work.creased_normals(options.crease_deg)
+    } else {
+        move work
+    }
+    let outcome = MeshRepairOutcome {
+        welded_vertices: welded
+        removed_degenerate: removed_deg
+        holes_filled
+        triangles_added
+        remaining_boundary_edges: rem_edges
+    }
+    (move out, outcome)
+}

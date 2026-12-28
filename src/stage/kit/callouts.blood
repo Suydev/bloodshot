@@ -1,0 +1,280 @@
+/// 3D-projected technical callout layout solver and Stage renderer.
+///
+/// Projects 3D world-space part anchors through `Viewfinder.project`, splits
+/// visible callouts into left and right margin columns, sorts vertically, and
+/// relaxes label Y positions with a minimum vertical gap so leader lines never
+/// cross and Chinese/technical labels never collide.
+namespace bloodshot
+
+/// One 3D part anchor to project into a 2D technical callout label.
+pub struct CalloutAnchor {
+    pub key: str
+    pub label: str
+    pub world: V3
+    /// Optional forced side (`-1` = left, `1` = right, `0` = automatic by screen X).
+    pub side_hint: i32 = 0
+}
+
+/// Layout and visual options for `solve_callouts`, `paint_callout_leaders`, and `draw_callout_labels`.
+pub struct CalloutOptions {
+    pub canvas_w: f32 = 1920.0
+    pub canvas_h: f32 = 1080.0
+    /// Horizontal margin from canvas edge to outer label edge (pt).
+    pub margin_x: f32 = 64.0
+    /// Top/bottom vertical safe margin (pt).
+    pub margin_y: f32 = 72.0
+    /// Minimum vertical center-to-center spacing between adjacent labels on the same side (pt).
+    pub min_gap: f32 = 52.0
+    /// Horizontal knee inset from the label column edge toward the 3D anchor (pt).
+    pub elbow_run: f32 = 36.0
+    /// Label font size (pt) and loaded font slot (e.g. `16u8` for `PingFang SC`).
+    pub font_size: f32 = 22.0
+    pub font_face: u8 = 16u8
+    /// Leader stroke width (pt) and dot radius (pt).
+    pub stroke_w: f32 = 2.0
+    pub dot_radius: f32 = 4.5
+    /// Global opacity multiplier in `[0, 1]`.
+    pub alpha: f32 = 1.0
+    /// Leader line, anchor dot, and label ink colors.
+    pub line_color: ui.Color = ui.Color { r: 0.78, g: 0.14, b: 0.12, a: 0.92 }
+    pub ink_color: ui.Color = ui.Color { r: 0.12, g: 0.14, b: 0.18, a: 1.0 }
+    pub pill_fill: ui.Color = ui.Color { r: 0.98, g: 0.98, b: 0.99, a: 0.90 }
+    pub pill_border: ui.Color = ui.Color { r: 0.78, g: 0.14, b: 0.12, a: 0.45 }
+}
+
+/// Resolved 2D placement for one visible callout (screen coordinates, top-left origin in pt).
+pub struct CalloutPlacement {
+    pub key: str
+    pub label: str
+    pub right_side: bool
+    pub anchor_x: f32
+    pub anchor_y: f32
+    pub knee_x: f32
+    pub knee_y: f32
+    /// Inner pill border X where the horizontal leader meets the badge.
+    pub label_x: f32
+    pub label_y: f32
+    /// Outer pill bounding box top-left X and full width/height (pt).
+    pub pill_x: f32
+    pub pill_w: f32
+    pub pill_h: f32
+    pub depth: f32
+}
+
+priv const CALLOUT_PAD_X: f32 = 16.0
+priv const CALLOUT_PAD_Y: f32 = 7.0
+
+/// UTF-8 width estimator that gives full-width CJK / East Asian glyphs their
+/// true `~1.02 * size_pt` advance so Chinese badges never clip or overflow.
+priv fn measure_callout_text_w(text: str, size_pt: f32, face: u8) -> f32 {
+    let base_w = text_w(text, size_pt, face)
+    let n = text.len()
+    let est = 0.0f32
+    let i = 0u64
+    while i < n {
+        let b = text.byte(i)
+        if b < 0x80u8 {
+            est += size_pt * 0.56
+            i += 1
+        } else if b < 0xE0u8 {
+            est += size_pt * 0.65
+            i += 2
+        } else if b < 0xF0u8 {
+            // 3-byte UTF-8 (CJK Unified Ideographs, fullwidth punctuation).
+            est += size_pt * 1.04
+            i += 3
+        } else {
+            est += size_pt * 1.05
+            i += 4
+        }
+    }
+    std.f32.max(base_w, est)
+}
+
+@derive(Copy)
+priv struct RawProj {
+    priv idx: u64
+    priv sx: f32
+    priv sy: f32
+    priv depth: f32
+    priv right_side: bool
+}
+
+priv fn sort_by_y(mut items: Vec<RawProj>) {
+    let n = items.len()
+    for i in 0..n {
+        for j in (i + 1)..n {
+            if items[j].sy < items[i].sy {
+                items.swap(i, j)
+            }
+        }
+    }
+}
+
+priv fn relax_vertical(mut ys: Vec<f32>, min_y: f32, max_y: f32, gap: f32) {
+    let n = ys.len()
+    if n == 0 { return }
+    for i in 0..n {
+        if ys[i] < min_y { ys[i] = min_y }
+        if ys[i] > max_y { ys[i] = max_y }
+    }
+    // Forward push so every pair satisfies y[i] >= y[i-1] + gap.
+    for i in 1..n {
+        let floor_y = ys[i - 1] + gap
+        if ys[i] < floor_y { ys[i] = floor_y }
+    }
+    // Backward pull if bottom item exceeded max_y.
+    if ys[n - 1] > max_y {
+        ys[n - 1] = max_y
+        let k = n - 1
+        while k > 0 {
+            let ceil_y = ys[k] - gap
+            if ys[k - 1] > ceil_y { ys[k - 1] = ceil_y }
+            k -= 1
+        }
+    }
+}
+
+/// Project 3D `anchors` through `finder` and compute non-overlapping, zero-crossing
+/// left/right column callout placements. Anchors behind the camera are omitted.
+pub fn solve_callouts(
+    anchors: [CalloutAnchor],
+    finder: Viewfinder,
+    options: CalloutOptions,
+) -> Vec<CalloutPlacement> {
+    let w = std.f32.max(options.canvas_w, 1.0)
+    let h = std.f32.max(options.canvas_h, 1.0)
+    let aspect = w / h
+    let left_raw = Vec.new<RawProj>()
+    let right_raw = Vec.new<RawProj>()
+
+    for i in 0..anchors.len {
+        let .Some(fp) = finder.project(anchors[i].world, aspect) else { continue }
+        let sx = fp.u * w
+        let sy = fp.v * h
+        let right_side = if anchors[i].side_hint < 0 {
+            false
+        } else if anchors[i].side_hint > 0 {
+            true
+        } else {
+            sx >= w * 0.5
+        }
+        let item = RawProj { idx: i, sx, sy, depth: fp.depth, right_side }
+        if right_side { right_raw.push(item) } else { left_raw.push(item) }
+    }
+
+    sort_by_y(mut left_raw)
+    sort_by_y(mut right_raw)
+
+    let min_y = options.margin_y
+    let max_y = std.f32.max(min_y + 1.0, h - options.margin_y)
+    let gap = std.f32.max(options.min_gap, line_height(options.font_size) + 12.0)
+
+    let out = Vec.with_capacity<CalloutPlacement>(left_raw.len() + right_raw.len())
+    let col_left_x = options.margin_x
+    let col_right_x = w - options.margin_x
+
+    // Relax left column.
+    let lh = line_height(options.font_size)
+    let pill_h = lh + CALLOUT_PAD_Y * 2.0
+    let lys = Vec.with_capacity<f32>(left_raw.len())
+    for item in left_raw { lys.push(item.sy) }
+    relax_vertical(mut lys, min_y, max_y, gap)
+    for i in 0..left_raw.len() {
+        let r = left_raw[i]
+        let a = anchors[r.idx]
+        let ly = lys[i]
+        let pill_w = measure_callout_text_w(a.label, options.font_size, options.font_face) + CALLOUT_PAD_X * 2.0
+        let edge_x = col_left_x + pill_w
+        let knee_x = edge_x + options.elbow_run
+        out.push(CalloutPlacement {
+            key: a.key.clone()
+            label: a.label.clone()
+            right_side: false
+            anchor_x: r.sx
+            anchor_y: r.sy
+            knee_x
+            knee_y: ly
+            label_x: edge_x
+            label_y: ly
+            pill_x: col_left_x
+            pill_w
+            pill_h
+            depth: r.depth
+        })
+    }
+
+    // Relax right column.
+    let rys = Vec.with_capacity<f32>(right_raw.len())
+    for item in right_raw { rys.push(item.sy) }
+    relax_vertical(mut rys, min_y, max_y, gap)
+    for i in 0..right_raw.len() {
+        let r = right_raw[i]
+        let a = anchors[r.idx]
+        let ly = rys[i]
+        let pill_w = measure_callout_text_w(a.label, options.font_size, options.font_face) + CALLOUT_PAD_X * 2.0
+        let pill_x = col_right_x - pill_w
+        let knee_x = pill_x - options.elbow_run
+        out.push(CalloutPlacement {
+            key: a.key.clone()
+            label: a.label.clone()
+            right_side: true
+            anchor_x: r.sx
+            anchor_y: r.sy
+            knee_x
+            knee_y: ly
+            label_x: pill_x
+            label_y: ly
+            pill_x
+            pill_w
+            pill_h
+            depth: r.depth
+        })
+    }
+    out
+}
+
+/// Emit crisp two-segment elbow leader lines and anchor target rings into `sk`.
+pub fn paint_callout_leaders(placements: [CalloutPlacement], options: CalloutOptions, mut sk: Sketch) {
+    let a = ui.clamp01(options.alpha)
+    if a <= 0.004 { return }
+    let col = with_alpha(options.line_color, options.line_color.a * a)
+    let st = ui.canvas.StrokeStyle { ink: col, width: options.stroke_w, caps: ui.CAP_ROUND }
+    let ring_st = ui.canvas.StrokeStyle { ink: col, width: options.stroke_w * 1.15, caps: ui.CAP_ROUND }
+    for p in placements {
+        let pt_a = ui.canvas.Pt.new(p.anchor_x, p.anchor_y)
+        let pt_k = ui.canvas.Pt.new(p.knee_x, p.knee_y)
+        let pt_l = ui.canvas.Pt.new(p.label_x, p.label_y)
+        sk.line(pt_a, pt_k, st)
+        sk.line(pt_k, pt_l, st)
+        sk.arc(pt_a, options.dot_radius, 0.0, std.f32.TAU, ring_st)
+    }
+}
+
+/// Draw clean technical pill badges and Chinese/UTF-8 labels for every placement onto `v` and `stage`.
+pub fn draw_callout_labels(
+    placements: [CalloutPlacement],
+    options: CalloutOptions,
+    mut v: ui.View<PreviewMsg>,
+    mut stage: Stage,
+) {
+    let a = ui.clamp01(options.alpha)
+    if a <= 0.004 { return }
+    let fill = with_alpha(options.pill_fill, options.pill_fill.a * a)
+    let border = with_alpha(options.pill_border, options.pill_border.a * a)
+    let ink = with_alpha(options.ink_color, options.ink_color.a * a)
+
+    for p in placements {
+        let py = p.label_y - p.pill_h * 0.5
+        let _ = draw_pill_spec(mut v, "${p.key}_pill", ui.Rect { x: p.pill_x, y: py, w: p.pill_w, h: p.pill_h }, PillSpec {
+            fill, border, border_w: 1.25
+        })
+        draw_text_spec(mut v, mut stage, "${p.key}_txt", p.label, TextSpec {
+            x: p.pill_x + CALLOUT_PAD_X
+            y: py + CALLOUT_PAD_Y
+            size_pt: options.font_size
+            face: options.font_face
+            ink
+        })
+    }
+}

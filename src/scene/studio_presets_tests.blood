@@ -1,0 +1,23 @@
+/// Unit tests for `StudioPreset` and `StudioSetup`.
+namespace bloodshot
+
+test "bloodshot.scene: studio presets produce distinct calibrated lighting and sweep values" {
+    let white = StudioSetup { preset: .CommercialWhite, subject_center: v3(0.0, 1.2, 0.0), subject_radius: 1.8 }
+    let slate = StudioSetup { preset: .ScienceSlate, subject_center: v3(0.0, 1.2, 0.0), subject_radius: 1.8 }
+
+    let tw = white.trace(24u32)
+    let ts = slate.trace(24u32)
+    assert tw.spp == 24u32 && ts.spp == 24u32
+    assert tw.environment.x > ts.environment.x * 5.0
+    assert white.sweep_material().albedo.x > 0.7
+    assert slate.sweep_material().albedo.z > slate.sweep_material().albedo.x
+
+    let g = Geometry3D {}
+    let sweep = g.add(Mesh3D.cyclorama(20.0, 8.0, -6.0, 3.0, 10.0))
+    let card = g.add(Mesh3D.panel())
+    let s = Scene3D {}
+    s.begin(Camera3D { eye: v3(0.0, 1.5, 5.0), target: v3(0.0, 1.2, 0.0), focus_distance: 5.0, fov_y_deg: 36.0 }, tw)
+    s.apply_studio(sweep, card, white)
+    // 1 sweep + 3 calibrated softboxes = 4 scene records.
+    assert s.params.len() == 80 + 4 * 104
+}

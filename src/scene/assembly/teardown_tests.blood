@@ -1,0 +1,53 @@
+/// Unit tests for staged exploded teardown and collision-free Knolling flat-lay layout.
+namespace bloodshot
+
+test "bloodshot.assembly: staged explode activates waves in order" {
+    let p0 = TeardownPart {
+        bounds_min: v3(-0.2, 0.0, -0.2), bounds_max: v3(0.2, 0.4, 0.2)
+        explode_dir: v3(0.0, 1.0, 0.0), explode_distance: 2.0, stage_order: 0u32
+    }
+    let p1 = TeardownPart {
+        bounds_min: v3(-0.2, 0.0, -0.2), bounds_max: v3(0.2, 0.4, 0.2)
+        explode_dir: v3(1.0, 0.0, 0.0), explode_distance: 3.0, stage_order: 1u32
+    }
+    // At progress 0.4 with overlap 0.0: wave 0 is moving, wave 1 has not started.
+    let mid = teardown_staged_explode([p0, p1], 0.4, 0.0)
+    assert mid[0].origin.y > 1.0
+    assert std.f32.abs(mid[1].origin.x) < 1.0e-5
+
+    // At progress 1.0: both parts reach their exact peak displacement.
+    let end = teardown_staged_explode([p0, p1], 1.0, 0.0)
+    assert std.f32.abs(end[0].origin.y - 2.0) < 1.0e-4
+    assert std.f32.abs(end[1].origin.x - 3.0) < 1.0e-4
+}
+
+test "bloodshot.assembly: knolling places all parts flush on floor with zero AABB overlap" {
+    let parts = [
+        TeardownPart { bounds_min: v3(-0.5, 1.0, -0.4), bounds_max: v3(0.5, 2.5, 0.4) }
+        TeardownPart { bounds_min: v3(0.2, 0.3, -0.2), bounds_max: v3(0.8, 0.9, 0.6) }
+        TeardownPart { bounds_min: v3(-1.0, -0.2, -0.5), bounds_max: v3(0.2, 0.8, 0.5) }
+        TeardownPart { bounds_min: v3(-0.1, 2.0, -0.1), bounds_max: v3(0.3, 2.6, 0.3) }
+    ]
+    let opts = KnollingOptions { cols: 2u32, gap: 0.3, floor_y: -0.02, origin: v3(0.0, 0.0, 0.0) }
+    let poses = teardown_knolling_poses(parts, opts)
+    assert poses.len() == 4
+
+    // Every part's bottom rests flush on floor_y, and no pair overlaps in XZ.
+    for i in 0..4u64 {
+        let lo_y = parts[i].bounds_min.y + poses[i].origin.y
+        assert std.f32.abs(lo_y - opts.floor_y) < 1.0e-4
+        let ai_min_x = parts[i].bounds_min.x + poses[i].origin.x
+        let ai_max_x = parts[i].bounds_max.x + poses[i].origin.x
+        let ai_min_z = parts[i].bounds_min.z + poses[i].origin.z
+        let ai_max_z = parts[i].bounds_max.z + poses[i].origin.z
+        for j in (i + 1)..4u64 {
+            let aj_min_x = parts[j].bounds_min.x + poses[j].origin.x
+            let aj_max_x = parts[j].bounds_max.x + poses[j].origin.x
+            let aj_min_z = parts[j].bounds_min.z + poses[j].origin.z
+            let aj_max_z = parts[j].bounds_max.z + poses[j].origin.z
+            let sep_x = ai_max_x + 0.25 < aj_min_x || aj_max_x + 0.25 < ai_min_x
+            let sep_z = ai_max_z + 0.25 < aj_min_z || aj_max_z + 0.25 < ai_min_z
+            assert sep_x || sep_z
+        }
+    }
+}

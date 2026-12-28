@@ -85,6 +85,11 @@ test "bloodshot.gpu: PassReveal3D default is inactive and pack encodes all 20 AB
     assert pass_reveal_pack(PassReveal3D { mode: .Albedo })[7] == 4.0
     assert pass_reveal_pack(PassReveal3D { mode: .Roughness })[7] == 5.0
     assert pass_reveal_pack(PassReveal3D { mode: .Depth })[7] == 6.0
+    assert pass_reveal_pack(PassReveal3D { mode: .CutawayLine })[7] == 8.0
+    let line = PassReveal3D.cutaway_line(v3(0.0, 0.0, 0.0), v3(1.0, 0.0, 0.0), 0.0, 0.06, v3(4.0, 0.5, 0.2))
+    assert pass_reveal_active(line)
+    assert pass_reveal_pack(line)[7] == 8.0
+    assert pass_reveal_pack(line)[3] == 1.0
 }
 
 test "bloodshot.gpu: PassReveal3D Off default is bit-identical to beauty" {
@@ -110,11 +115,23 @@ test "bloodshot.gpu: PassReveal3D modes emit finite HDR and match expected chann
     provide { Host } {
         let (g, s) = reveal_scene(0u32)
         // Left sphere center projects around x=9, y=16; right sphere around x=22, y=16; back wall at x=16, y=16.
-        for mode in [RevealPass.Wireframe, .Clay, .Normals, .Albedo, .Roughness, .Depth, .Cycle] {
+        for mode in [RevealPass.Wireframe, .Clay, .Normals, .Albedo, .Roughness, .Depth, .Cycle, .CutawayLine] {
             let r = PassReveal3D { mode, origin: v3(0.0, 0.0, 0.0), radius: 20.0, band_width: 0.0, edge_width: 0.05 }
             let out = reveal_trace(g, s, r)?
             assert reveal_all_finite_nonneg(out.view_of())
         }
+        // CutawayLine preserves beauty away from the plane and emits an HDR rim along x = 0.
+        let base = trace_size(g, s, REVEAL_W, REVEAL_H)?
+        let cut = reveal_trace(g, s, PassReveal3D.cutaway_line(
+            v3(0.0, 0.0, 0.0), v3(1.0, 0.0, 0.0), 0.0, 0.08, v3(6.0, 0.6, 0.2)
+        ))?
+        assert reveal_all_finite_nonneg(cut.view_of())
+        let c_mid = reveal_px(cut.view_of(), 16u32, 16u32)
+        let b_mid = reveal_px(base.view_of(), 16u32, 16u32)
+        assert c_mid[0] > b_mid[0] + 1.5
+        let c_far = reveal_px(cut.view_of(), 9u32, 16u32)
+        let b_far = reveal_px(base.view_of(), 9u32, 16u32)
+        assert (c_far[0] - b_far[0]).abs() < 0.02 && (c_far[2] - b_far[2]).abs() < 0.02
         // Normals: front of left sphere & back wall face +Z -> (0.5, 0.5, 1.0).
         let norm = reveal_trace(g, s, PassReveal3D { mode: .Normals, radius: 20.0, edge_width: 0.0 })?
         let nw = reveal_px(norm.view_of(), 16u32, 16u32)

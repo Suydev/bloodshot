@@ -1,0 +1,493 @@
+/// 3D geometric cutaway plane slicer and watertight section-face capper.
+///
+/// Clips any indexed triangle `Mesh3D` against a half-space `CutPlane`, keeping
+/// geometry where `dot(p - origin, unit(normal)) >= 0`, splitting straddling
+/// triangles with exact attribute interpolation, and optionally closing the
+/// exposed cross-section with a separate planar `cap` mesh (supporting hollow
+/// shells with nested inner cavities via signed-area loop nesting and ear-clip
+/// triangulation).
+namespace bloodshot
+
+/// Half-space section plane keeping points with `dot(p - origin, unit(normal)) >= 0`.
+@derive(Copy)
+pub struct CutPlane {
+    pub origin: V3 = V3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub normal: V3 = V3 { x: 0.0, y: 0.0, z: 1.0 }
+}
+
+/// Result of `Mesh3D.slice_plane`: retained exterior `shell`, optional planar
+/// section-cut `cap` (with outward normal `-unit(plane.normal)`), and number of
+/// closed boundary contours found on the cut plane.
+pub struct CutawaySlice {
+    pub shell: Mesh3D = Mesh3D {}
+    pub cap: Mesh3D = Mesh3D {}
+    pub seam_loops: u32 = 0u32
+}
+
+/// Construct a `CutPlane` from an anchor point and kept-side normal.
+pub fn CutPlane.at(origin: V3, normal: V3) -> CutPlane {
+    CutPlane { origin, normal }
+}
+
+/// Signed distance from `point` to `plane` along `unit(plane.normal)` (`0` if degenerate).
+pub fn CutPlane.signed_distance(plane: CutPlane, point: V3) -> f32 {
+    let n = plane.normal.unit()
+    if n.length() <= 1.0e-6 { return 0.0 }
+    point.sub(plane.origin).dot(n)
+}
+
+/// Build a sweeping `CutPlane` whose origin interpolates from `start` to `end`
+/// as `progress` advances from `0.0` to `1.0` (clamped). Kept half-space faces
+/// toward `end - start` so advancing `progress` progressively cuts away `start -> end`.
+pub fn CutPlane.sweep(start: V3, end: V3, progress: f32) -> CutPlane {
+    let t = ui.clamp01(progress)
+    let delta = end.sub(start)
+    let origin = start.add(delta.mul(t))
+    CutPlane { origin, normal: delta.unit() }
+}
+
+@derive(Copy)
+priv struct VertexSample {
+    priv pos: V3
+    priv norm: V3
+    priv uv: UV3D
+}
+
+@derive(Copy)
+priv struct Seg2 {
+    priv ax: f32
+    priv ay: f32
+    priv bx: f32
+    priv by: f32
+}
+
+@derive(Copy)
+priv struct Pt2 {
+    priv x: f32
+    priv y: f32
+}
+
+priv struct CapLoop {
+    priv pts: Vec<Pt2>
+    priv area: f64
+}
+
+priv fn unit_normal_or_fallback(v: V3, fallback: V3) -> V3 {
+    let d = v.length()
+    if d > 1.0e-12 && std.f32.is_finite(d) { v.mul(1.0 / d) } else { fallback }
+}
+
+priv fn lerp_sample(a: VertexSample, b: VertexSample, t: f32) -> VertexSample {
+    let tc = ui.clamp01(t)
+    let pos = a.pos.add(b.pos.sub(a.pos).mul(tc))
+    let raw_n = a.norm.add(b.norm.sub(a.norm).mul(tc))
+    let norm = unit_normal_or_fallback(raw_n, a.norm)
+    let uv = UV3D {
+        u: a.uv.u + (b.uv.u - a.uv.u) * tc
+        v: a.uv.v + (b.uv.v - a.uv.v) * tc
+    }
+    VertexSample { pos, norm, uv }
+}
+
+priv fn push_tri_samples(mut m: Mesh3D, a: VertexSample, b: VertexSample, c: VertexSample) {
+    let base = m.positions.len()
+    m.vertex(a.pos, a.norm, a.uv.u, a.uv.v)
+    m.vertex(b.pos, b.norm, b.uv.u, b.uv.v)
+    m.vertex(c.pos, c.norm, c.uv.u, c.uv.v)
+    m.triangle(base, base + 1, base + 2)
+}
+
+priv fn plane_basis(n: V3) -> (V3, V3) {
+    let ref_v = if std.f32.abs(n.y) < 0.95 { v3(0.0, 1.0, 0.0) } else { v3(1.0, 0.0, 0.0) }
+    let u = unit_normal_or_fallback(ref_v.cross(n), v3(1.0, 0.0, 0.0))
+    let v = n.cross(u)
+    (u, v)
+}
+
+priv fn project_to_plane(p: V3, origin: V3, u: V3, v: V3) -> Pt2 {
+    let rel = p.sub(origin)
+    Pt2 { x: rel.dot(u), y: rel.dot(v) }
+}
+
+priv fn seg_dist2(ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
+    let dx = ax - bx
+    let dy = ay - by
+    dx * dx + dy * dy
+}
+
+priv fn signed_area2(pts: [Pt2]) -> f64 {
+    let n = pts.len
+    if n < 3 { return 0.0 }
+    let acc = 0.0
+    for i in 0..n {
+        let j = (i + 1) % n
+        acc += pts[i].x.to_f64() * pts[j].y.to_f64() - pts[j].x.to_f64() * pts[i].y.to_f64()
+    }
+    acc * 0.5
+}
+
+priv fn cross2(a: Pt2, b: Pt2, c: Pt2) -> f64 {
+    (b.x.to_f64() - a.x.to_f64()) * (c.y.to_f64() - a.y.to_f64())
+        - (b.y.to_f64() - a.y.to_f64()) * (c.x.to_f64() - a.x.to_f64())
+}
+
+priv fn point_in_tri2(p: Pt2, a: Pt2, b: Pt2, c: Pt2) -> bool {
+    let c1 = cross2(a, b, p)
+    let c2 = cross2(b, c, p)
+    let c3 = cross2(c, a, p)
+    c1 >= -1.0e-9 && c2 >= -1.0e-9 && c3 >= -1.0e-9
+}
+
+priv fn point_in_poly2(p: Pt2, poly: [Pt2]) -> bool {
+    let n = poly.len
+    let inside = false
+    for i in 0..n {
+        let a = poly[i]
+        let b = poly[(i + 1) % n]
+        let cond = (a.y > p.y) != (b.y > p.y)
+        if cond {
+            let denom = b.y.to_f64() - a.y.to_f64()
+            let ix = a.x.to_f64() + (p.y.to_f64() - a.y.to_f64()) * (b.x.to_f64() - a.x.to_f64()) / denom
+            if p.x.to_f64() < ix { inside = !inside }
+        }
+    }
+    inside
+}
+
+priv fn reverse_pts(mut pts: Vec<Pt2>) {
+    let n = pts.len()
+    let i = 0u64
+    while i < n / 2 {
+        pts.swap(i, n - 1 - i)
+        i += 1
+    }
+}
+
+priv fn chain_segments(segs: [Seg2], tol: f32) -> Vec<CapLoop> {
+    let n = segs.len
+    let used = Vec.with_capacity<bool>(n)
+    for _ in 0..n { used.push(false) }
+    let tol2 = tol * tol
+    let loops = Vec.new<CapLoop>()
+
+    for start in 0..n {
+        if used[start] { continue }
+        used[start] = true
+        let chain = Vec.new<Pt2>()
+        chain.push(Pt2 { x: segs[start].ax, y: segs[start].ay })
+        let cur_x = segs[start].bx
+        let cur_y = segs[start].by
+        chain.push(Pt2 { x: cur_x, y: cur_y })
+
+        let closed = false
+        let guard = 0u64
+        while guard < n {
+            guard += 1
+            if chain.len() >= 3 && seg_dist2(cur_x, cur_y, chain[0].x, chain[0].y) <= tol2 {
+                let _ = chain.pop() ?? Pt2 { x: 0.0, y: 0.0 }
+                closed = true
+                break
+            }
+            let best_idx = n
+            let best_d2 = tol2
+            let flip = false
+            for j in 0..n {
+                if used[j] { continue }
+                let d_ab = seg_dist2(cur_x, cur_y, segs[j].ax, segs[j].ay)
+                if d_ab <= best_d2 {
+                    best_d2 = d_ab
+                    best_idx = j
+                    flip = false
+                }
+                let d_ba = seg_dist2(cur_x, cur_y, segs[j].bx, segs[j].by)
+                if d_ba <= best_d2 {
+                    best_d2 = d_ba
+                    best_idx = j
+                    flip = true
+                }
+            }
+            if best_idx == n { break }
+            used[best_idx] = true
+            let nx = if flip { segs[best_idx].ax } else { segs[best_idx].bx }
+            let ny = if flip { segs[best_idx].ay } else { segs[best_idx].by }
+            if seg_dist2(cur_x, cur_y, nx, ny) > 1.0e-12 {
+                chain.push(Pt2 { x: nx, y: ny })
+                cur_x = nx
+                cur_y = ny
+            }
+        }
+        if !closed && chain.len() >= 3 && seg_dist2(cur_x, cur_y, chain[0].x, chain[0].y) <= tol2 * 16.0 {
+            let _ = chain.pop() ?? Pt2 { x: 0.0, y: 0.0 }
+            closed = true
+        }
+        if closed && chain.len() >= 3 {
+            let area = signed_area2(chain.view_of())
+            if std.f64.abs(area) > 1.0e-10 {
+                loops.push(CapLoop { pts: move chain, area })
+            }
+        }
+    }
+    loops
+}
+
+priv fn merge_hole_into_outer(outer: [Pt2], hole: [Pt2]) -> Vec<Pt2> {
+    let no = outer.len
+    let nh = hole.len
+    if no < 3 || nh < 3 {
+        let copy = Vec.with_capacity<Pt2>(no)
+        for i in 0..no { copy.push(outer[i]) }
+        return copy
+    }
+    // Find rightmost vertex of hole and nearest outer vertex to form a clean bridge.
+    let h_idx = 0u64
+    for i in 1..nh {
+        if hole[i].x > hole[h_idx].x { h_idx = i }
+    }
+    let hp = hole[h_idx]
+    let o_idx = 0u64
+    let best_d2 = 1.0e30f32
+    for i in 0..no {
+        let d2 = seg_dist2(hp.x, hp.y, outer[i].x, outer[i].y)
+        if d2 < best_d2 {
+            best_d2 = d2
+            o_idx = i
+        }
+    }
+    let merged = Vec.with_capacity<Pt2>(no + nh + 2)
+    for i in 0..(o_idx + 1) { merged.push(outer[i]) }
+    for k in 0..nh { merged.push(hole[(h_idx + k) % nh]) }
+    merged.push(hole[h_idx])
+    for i in o_idx..no { merged.push(outer[i]) }
+    merged
+}
+
+priv fn ear_clip_polygon(poly_in: [Pt2], origin: V3, u: V3, v: V3, cap_n: V3, mut cap: Mesh3D) {
+    let n = poly_in.len
+    if n < 3 { return }
+    let base = cap.positions.len()
+    for i in 0..n {
+        let pt = poly_in[i]
+        let wp = origin.add(u.mul(pt.x)).add(v.mul(pt.y))
+        cap.vertex(wp, cap_n, pt.x, pt.y)
+    }
+    let idx = Vec.with_capacity<u64>(n)
+    for i in 0..n { idx.push(i) }
+
+    let limit = n * n + 8
+    let steps = 0u64
+    while idx.len() > 3 && steps < limit {
+        steps += 1
+        let m = idx.len()
+        let clipped = for k in 0..m {
+            let ip = idx[(k + m - 1) % m]
+            let ic = idx[k]
+            let inext = idx[(k + 1) % m]
+            let a = poly_in[ip]
+            let b = poly_in[ic]
+            let c = poly_in[inext]
+            if cross2(a, b, c) <= 1.0e-10 { continue }
+            let empty = for j in 0..m {
+                let ij = idx[j]
+                if ij == ip || ij == ic || ij == inext { continue }
+                let q = poly_in[ij]
+                if seg_dist2(q.x, q.y, a.x, a.y) <= 1.0e-12 ||
+                   seg_dist2(q.x, q.y, b.x, b.y) <= 1.0e-12 ||
+                   seg_dist2(q.x, q.y, c.x, c.y) <= 1.0e-12 {
+                    continue
+                }
+                if point_in_tri2(q, a, b, c) {
+                    break false
+                }
+            } else {
+                true
+            }
+            if empty {
+                // Outward cap normal is -n = -(u x v) = v x u, so CW in (u, v) is CCW along cap_n.
+                cap.triangle(base + ip, base + inext, base + ic)
+                let _ = idx.remove(k) ?? 0u64
+                break true
+            }
+        } else {
+            false
+        }
+        if !clipped {
+            // Fallback fan for nearly collinear/bridge corners so the section stays sealed.
+            cap.triangle(base + idx[0], base + idx[2], base + idx[1])
+            let _ = idx.remove(1) ?? 0u64
+        }
+    }
+    if idx.len() == 3 {
+        cap.triangle(base + idx[0], base + idx[2], base + idx[1])
+    }
+}
+
+priv fn build_section_cap(segs: [Seg2], origin: V3, u: V3, v: V3, cap_n: V3, tol: f32) -> (Mesh3D, u32) {
+    let cap = Mesh3D {}
+    if segs.len < 3 { return (cap, 0u32) }
+    let loops = chain_segments(segs, tol)
+    let nl = loops.len()
+    if nl == 0 { return (cap, 0u32) }
+
+    // Determine nesting depth of each loop to separate outer shells (even) from inner cavities (odd).
+    let depths = Vec.with_capacity<u32>(nl)
+    let parent_outer = Vec.with_capacity<u64>(nl)
+    for i in 0..nl {
+        let depth = 0u32
+        let best_parent = nl
+        let best_area = 1.0e30
+        let sample = loops[i].pts[0]
+        let ai = std.f64.abs(loops[i].area)
+        for j in 0..nl {
+            if i == j { continue }
+            let aj = std.f64.abs(loops[j].area)
+            if aj > ai && point_in_poly2(sample, loops[j].pts.view_of()) {
+                depth += 1u32
+                if aj < best_area {
+                    best_area = aj
+                    best_parent = j
+                }
+            }
+        }
+        depths.push(depth)
+        parent_outer.push(best_parent)
+    }
+
+    for i in 0..nl {
+        if (depths[i] % 2u32) != 0u32 { continue }
+        let outer = loops[i].pts.clone()
+        if signed_area2(outer.view_of()) < 0.0 { reverse_pts(mut outer) }
+
+        // Collect immediate child holes (depth == depths[i] + 1) and merge right-to-left.
+        let holes = Vec.new<u64>()
+        for j in 0..nl {
+            if depths[j] == depths[i] + 1u32 && parent_outer[j] == i {
+                holes.push(j)
+            }
+        }
+        // Sort holes by descending max-X so bridges never intersect unmerged holes.
+        let nh = holes.len()
+        for a in 0..nh {
+            for b in (a + 1)..nh {
+                let ha = loops[holes[a]].pts.view_of()
+                let hb = loops[holes[b]].pts.view_of()
+                let ma = ha[0].x
+                for k in 1..ha.len { if ha[k].x > ma { ma = ha[k].x } }
+                let mb = hb[0].x
+                for k in 1..hb.len { if hb[k].x > mb { mb = hb[k].x } }
+                if mb > ma { holes.swap(a, b) }
+            }
+        }
+        for k in 0..nh {
+            let hpts = loops[holes[k]].pts.clone()
+            if signed_area2(hpts.view_of()) > 0.0 { reverse_pts(mut hpts) }
+            outer = merge_hole_into_outer(outer.view_of(), hpts.view_of())
+        }
+        ear_clip_polygon(outer.view_of(), origin, u, v, cap_n, mut cap)
+    }
+    (cap, nl.to_u32())
+}
+
+/// Slice `mesh` by `plane`, keeping the `dot(p - origin, unit(normal)) >= 0` side.
+/// When `cap_section` is `true`, triangulates all closed cut contours (including
+/// hollow shells with nested bores) into `CutawaySlice.cap` so the section wall
+/// can receive its own material.
+pub fn Mesh3D.slice_plane(mesh: Mesh3D, plane: CutPlane, cap_section: bool) -> CutawaySlice {
+    let nv = mesh.positions.len()
+    let ni = mesh.indices.len()
+    let n = plane.normal.unit()
+    if nv == 0 || ni < 3 || mesh.normals.len() != nv || mesh.uvs.len() != nv || n.length() <= 1.0e-6 {
+        return CutawaySlice {}
+    }
+
+    let (lo, hi) = mesh_bounds(mesh)
+    let diag = hi.sub(lo).length()
+    let eps = std.f32.max(1.0e-5, diag * 1.0e-5)
+    let weld_tol = std.f32.max(1.0e-4, diag * 2.0e-4)
+
+    let dists = Vec.with_capacity<f32>(nv)
+    for i in 0..nv {
+        dists.push(plane.signed_distance(mesh.positions[i]))
+    }
+
+    let (u, v) = plane_basis(n)
+    let shell = Mesh3D {}
+    let segs = Vec.new<Seg2>()
+    let tris = ni / 3
+
+    for t in 0..tris {
+        let i0 = mesh.indices[3 * t].to_u64()
+        let i1 = mesh.indices[3 * t + 1].to_u64()
+        let i2 = mesh.indices[3 * t + 2].to_u64()
+        if i0 >= nv || i1 >= nv || i2 >= nv { continue }
+
+        let d0 = dists[i0]
+        let d1 = dists[i1]
+        let d2 = dists[i2]
+        let in0 = d0 >= -eps
+        let in1 = d1 >= -eps
+        let in2 = d2 >= -eps
+        let count = (if in0 { 1u32 } else { 0u32 })
+            + (if in1 { 1u32 } else { 0u32 })
+            + (if in2 { 1u32 } else { 0u32 })
+        if count == 0u32 { continue }
+
+        let s0 = VertexSample { pos: mesh.positions[i0], norm: mesh.normals[i0], uv: mesh.uvs[i0] }
+        let s1 = VertexSample { pos: mesh.positions[i1], norm: mesh.normals[i1], uv: mesh.uvs[i1] }
+        let s2 = VertexSample { pos: mesh.positions[i2], norm: mesh.normals[i2], uv: mesh.uvs[i2] }
+
+        if count == 3u32 {
+            push_tri_samples(mut shell, s0, s1, s2)
+            continue
+        }
+
+        // Rotate vertices cyclically so kept vertices come first, preserving CCW winding.
+        let va = s0; let vb = s1; let vc = s2
+        let da = d0; let db = d1; let dc = d2
+        if count == 1u32 {
+            if in1 {
+                va = s1; vb = s2; vc = s0; da = d1; db = d2; dc = d0
+            } else if in2 {
+                va = s2; vb = s0; vc = s1; da = d2; db = d0; dc = d1
+            }
+            let tab = da / (da - db)
+            let tac = da / (da - dc)
+            let pab = lerp_sample(va, vb, tab)
+            let pac = lerp_sample(va, vc, tac)
+            push_tri_samples(mut shell, va, pab, pac)
+            if cap_section {
+                let p1 = project_to_plane(pab.pos, plane.origin, u, v)
+                let p2 = project_to_plane(pac.pos, plane.origin, u, v)
+                if seg_dist2(p1.x, p1.y, p2.x, p2.y) > 1.0e-12 {
+                    segs.push(Seg2 { ax: p1.x, ay: p1.y, bx: p2.x, by: p2.y })
+                }
+            }
+        } else {
+            // count == 2: rotate so vc is the single outside vertex.
+            if !in0 {
+                va = s1; vb = s2; vc = s0; da = d1; db = d2; dc = d0
+            } else if !in1 {
+                va = s2; vb = s0; vc = s1; da = d2; db = d0; dc = d1
+            }
+            let tbc = db / (db - dc)
+            let tac = da / (da - dc)
+            let pbc = lerp_sample(vb, vc, tbc)
+            let pac = lerp_sample(va, vc, tac)
+            push_tri_samples(mut shell, va, vb, pbc)
+            push_tri_samples(mut shell, va, pbc, pac)
+            if cap_section {
+                let p1 = project_to_plane(pbc.pos, plane.origin, u, v)
+                let p2 = project_to_plane(pac.pos, plane.origin, u, v)
+                if seg_dist2(p1.x, p1.y, p2.x, p2.y) > 1.0e-12 {
+                    segs.push(Seg2 { ax: p1.x, ay: p1.y, bx: p2.x, by: p2.y })
+                }
+            }
+        }
+    }
+
+    if !cap_section {
+        return CutawaySlice { shell, cap: Mesh3D {}, seam_loops: 0u32 }
+    }
+    let cap_n = n.mul(-1.0)
+    let (cap, seam_loops) = build_section_cap(segs.view_of(), plane.origin, u, v, cap_n, weld_tol)
+    CutawaySlice { shell, cap, seam_loops }
+}

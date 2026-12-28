@@ -1,0 +1,165 @@
+/// Pure-Blood industrial assembly teardown: staged exploded-view offsets and
+/// automatic collision-free Knolling flat-lay grid layout on a studio floor.
+namespace bloodshot
+
+/// Bounding volume and disassembly trajectory of one part in an industrial assembly.
+@derive(Copy)
+pub struct TeardownPart {
+    pub bounds_min: V3
+    pub bounds_max: V3
+    /// Preferred disassembly direction (normalized automatically).
+    pub explode_dir: V3 = V3 { x: 0.0, y: 1.0, z: 0.0 }
+    /// Peak displacement in scene units at full explosion (`progress == 1.0`).
+    pub explode_distance: f32 = 0.0
+    /// Sequential disassembly wave (`0` pulls out first, larger indices follow).
+    pub stage_order: u32 = 0u32
+}
+
+/// Grid layout options for `teardown_knolling_poses`.
+@derive(Copy)
+pub struct KnollingOptions {
+    /// Maximum parts per row (`>= 1`).
+    pub cols: u32 = 4u32
+    /// Minimum clear gap between neighbouring part footprints in scene units.
+    pub gap: f32 = 0.25
+    /// Studio floor elevation (`Y`) that every laid-out part rests flush upon.
+    pub floor_y: f32 = 0.0
+    /// Horizontal center (`x`, `z`) of the Knolling grid (`origin.y` is ignored in favor of `floor_y`).
+    pub origin: V3 = V3 { x: 0.0, y: 0.0, z: 0.0 }
+}
+
+/// Construct a `TeardownPart` directly from a `Mesh3D`'s local bounding box.
+pub fn TeardownPart.from_mesh(
+    mesh: Mesh3D,
+    explode_dir: V3,
+    explode_distance: f32,
+    stage_order: u32,
+) -> TeardownPart {
+    let (lo, hi) = mesh_bounds(mesh)
+    TeardownPart { bounds_min: lo, bounds_max: hi, explode_dir, explode_distance, stage_order }
+}
+
+/// Center point of `part`'s local AABB.
+@inline
+pub fn TeardownPart.center(part: TeardownPart) -> V3 {
+    part.bounds_min.add(part.bounds_max).mul(0.5)
+}
+
+/// Non-negative `(width, height, depth)` extent of `part`'s local AABB.
+@inline
+pub fn TeardownPart.extent(part: TeardownPart) -> V3 {
+    let d = part.bounds_max.sub(part.bounds_min)
+    v3(std.f32.max(d.x, 0.0), std.f32.max(d.y, 0.0), std.f32.max(d.z, 0.0))
+}
+
+/// World translation for `part` at exploded `progress` in `[0, 1]`.
+pub fn teardown_explode_pose(part: TeardownPart, progress: f32) -> Transform3D {
+    let t = ui.clamp01(progress)
+    let dir = part.explode_dir.unit()
+    if dir.length() <= 1.0e-6 || !std.f32.is_finite(part.explode_distance) {
+        return Transform3D {}
+    }
+    Transform3D.at(dir.mul(part.explode_distance * t))
+}
+
+/// Compute sequential staged exploded poses for an entire assembly at global
+/// `progress` in `[0, 1]`. `overlap` in `[0, 0.9]` controls how much adjacent
+/// `stage_order` waves overlap in time (`0.0` = strictly one wave after another).
+pub fn teardown_staged_explode(parts: [TeardownPart], progress: f32, overlap: f32) -> Vec<Transform3D> {
+    let n = parts.len
+    let out = Vec.with_capacity<Transform3D>(n)
+    if n == 0 { return out }
+
+    let min_stage = parts[0].stage_order
+    let max_stage = parts[0].stage_order
+    for i in 1..n {
+        if parts[i].stage_order < min_stage { min_stage = parts[i].stage_order }
+        if parts[i].stage_order > max_stage { max_stage = parts[i].stage_order }
+    }
+    let waves = (max_stage - min_stage + 1u32).to_f32()
+    let ov = std.f32.max(0.0, std.f32.min(0.9, overlap))
+    let stride = 1.0 - ov
+    let total_span = 1.0 + stride * (waves - 1.0)
+    let u = ui.clamp01(progress) * total_span
+
+    for i in 0..n {
+        let wave_idx = (parts[i].stage_order - min_stage).to_f32()
+        let local_t = ui.clamp01(u - wave_idx * stride)
+        // Smooth tactile ease-out for mechanical pull-out without overshoot.
+        let eased = 1.0 - (1.0 - local_t) * (1.0 - local_t) * (1.0 - local_t)
+        out.push(teardown_explode_pose(parts[i], eased))
+    }
+    out
+}
+
+/// Arrange `parts` into a collision-free Knolling flat-lay grid resting flush on
+/// `options.floor_y`, auto-sizing every column width and row depth from each
+/// part's actual AABB plus `options.gap`, centered around `(origin.x, origin.z)`.
+pub fn teardown_knolling_poses(parts: [TeardownPart], options: KnollingOptions) -> Vec<Transform3D> {
+    let n = parts.len
+    let out = Vec.with_capacity<Transform3D>(n)
+    if n == 0 { return out }
+
+    let cols_u64 = std.num.max<u64>(1, options.cols.to_u64())
+    let eff_cols = if n < cols_u64 { n } else { cols_u64 }
+    let rows = (n + eff_cols - 1) / eff_cols
+    let gap = std.f32.max(0.0, options.gap)
+
+    let col_w = Vec.with_capacity<f32>(eff_cols)
+    for _ in 0..eff_cols { col_w.push(0.0) }
+    let row_d = Vec.with_capacity<f32>(rows)
+    for _ in 0..rows { row_d.push(0.0) }
+
+    for i in 0..n {
+        let ext = parts[i].extent()
+        let c = i % eff_cols
+        let r = i / eff_cols
+        if ext.x > col_w[c] { col_w[c] = ext.x }
+        if ext.z > row_d[r] { row_d[r] = ext.z }
+    }
+
+    let total_w = gap * (eff_cols - 1).to_f32()
+    for c in 0..eff_cols { total_w += col_w[c] }
+    let total_d = gap * (rows - 1).to_f32()
+    for r in 0..rows { total_d += row_d[r] }
+
+    let col_x = Vec.with_capacity<f32>(eff_cols)
+    let cur_x = options.origin.x - 0.5 * total_w
+    for c in 0..eff_cols {
+        col_x.push(cur_x + 0.5 * col_w[c])
+        cur_x += col_w[c] + gap
+    }
+
+    let row_z = Vec.with_capacity<f32>(rows)
+    let cur_z = options.origin.z - 0.5 * total_d
+    for r in 0..rows {
+        row_z.push(cur_z + 0.5 * row_d[r])
+        cur_z += row_d[r] + gap
+    }
+
+    for i in 0..n {
+        let c = i % eff_cols
+        let r = i / eff_cols
+        let ctr = parts[i].center()
+        let tx = col_x[c] - ctr.x
+        let ty = options.floor_y - parts[i].bounds_min.y
+        let tz = row_z[r] - ctr.z
+        out.push(Transform3D.at(v3(tx, ty, tz)))
+    }
+    out
+}
+
+priv fn lerp_v3(u: V3, w: V3, t: f32) -> V3 {
+    u.add(w.sub(u).mul(t))
+}
+
+/// Linearly interpolate translation and basis between two teardown poses.
+pub fn teardown_blend_pose(a: Transform3D, b: Transform3D, progress: f32) -> Transform3D {
+    let t = ui.clamp01(progress)
+    Transform3D {
+        x: lerp_v3(a.x, b.x, t)
+        y: lerp_v3(a.y, b.y, t)
+        z: lerp_v3(a.z, b.z, t)
+        origin: lerp_v3(a.origin, b.origin, t)
+    }
+}

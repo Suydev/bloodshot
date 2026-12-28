@@ -1,0 +1,104 @@
+/// One-call calibrated industrial studio lighting and cyclorama sweep presets
+/// for commercial product showcases (`CommercialWhite`) and technical mechanical
+/// teardowns (`ScienceSlate`).
+namespace bloodshot
+
+/// Calibrated studio lighting and backdrop mood for industrial 3D scenes.
+@derive(Copy, Eq, Show)
+pub enum StudioPreset {
+    /// Clean commercial white-silver cyclorama with crisp key/wrap softboxes and deep cavity contrast.
+    CommercialWhite
+    /// Dark slate-blue micro-grain science studio with warm key and cool rim strip softboxes.
+    ScienceSlate
+}
+
+/// Spatial framing for `Scene3D.apply_studio` and `StudioSetup.trace`.
+@derive(Copy)
+pub struct StudioSetup {
+    pub preset: StudioPreset = .CommercialWhite
+    /// World center of the mechanical assembly being lit.
+    pub subject_center: V3 = V3 { x: 0.0, y: 1.0, z: 0.0 }
+    /// Approximate bounding radius of the subject (`> 0`), used to scale light stand distances.
+    pub subject_radius: f32 = 1.5
+    /// Floor elevation (`Y`) where the studio cyclorama rests.
+    pub floor_y: f32 = 0.0
+}
+
+/// Calibrated `Trace3D` path-tracing configuration matching `setup.preset`.
+pub fn StudioSetup.trace(setup: StudioSetup, spp: u32) -> Trace3D {
+    let eff_spp = if spp == 0u32 { 32u32 } else { spp }
+    match setup.preset {
+        .CommercialWhite => Trace3D {
+            spp: eff_spp
+            bounces: 6u32
+            denoise_passes: 3u32
+            coverage_filter: 0.62
+            environment: v3(0.46, 0.48, 0.51)
+            zenith: v3(0.24, 0.25, 0.27)
+            dome_power: 1.4
+            exposure: 1.05
+            firefly_limit: 16.0
+        }
+        .ScienceSlate => Trace3D {
+            spp: eff_spp
+            bounces: 6u32
+            denoise_passes: 3u32
+            coverage_filter: 0.62
+            environment: v3(0.022, 0.030, 0.044)
+            zenith: v3(0.036, 0.048, 0.068)
+            dome_power: 1.6
+            exposure: 1.12
+            firefly_limit: 18.0
+        }
+    }
+}
+
+/// Cyclorama floor material matching `setup.preset`.
+pub fn StudioSetup.sweep_material(setup: StudioSetup) -> Material3D {
+    match setup.preset {
+        .CommercialWhite => Material3D {
+            albedo: v3(0.76, 0.78, 0.80)
+            roughness: 0.78
+            clearcoat: 0.02
+        }
+        .ScienceSlate => Material3D {
+            albedo: v3(0.036, 0.048, 0.068)
+            roughness: 0.72
+            clearcoat: 0.04
+        }
+    }
+}
+
+/// Place the studio cyclorama sweep and three calibrated area softboxes
+/// (warm key, cool wrap fill, overhead/back rim) scaled around `setup.subject_center`.
+pub fn Scene3D.apply_studio(mut s: Scene3D, sweep: MeshId, card: MeshId, setup: StudioSetup) {
+    let r = if setup.subject_radius > 0.05 && std.f32.is_finite(setup.subject_radius) {
+        setup.subject_radius
+    } else {
+        1.5
+    }
+    let c = setup.subject_center
+    let up = v3(0.0, 1.0, 0.0)
+    s.instance(sweep, Transform3D.at(v3(c.x, setup.floor_y, c.z)), setup.sweep_material())
+
+    match setup.preset {
+        .CommercialWhite => {
+            let key_pos = c.add(v3(2.2 * r, 2.4 * r, 2.5 * r))
+            let fill_pos = c.add(v3(-2.6 * r, 1.5 * r, 1.9 * r))
+            let rim_pos = c.add(v3(-0.4 * r, 2.9 * r, -2.2 * r))
+            let scale = r * r
+            s.area_light(card, key_pos, c, up, 2.2 * r, 2.6 * r, v3(95.0 * scale, 93.0 * scale, 90.0 * scale))
+            s.area_light(card, fill_pos, c, up, 2.6 * r, 2.4 * r, v3(52.0 * scale, 56.0 * scale, 61.0 * scale))
+            s.area_light(card, rim_pos, c, up, 3.0 * r, 1.4 * r, v3(68.0 * scale, 70.0 * scale, 74.0 * scale))
+        }
+        .ScienceSlate => {
+            let key_pos = c.add(v3(2.1 * r, 2.2 * r, 2.3 * r))
+            let fill_pos = c.add(v3(-2.5 * r, 1.3 * r, 1.7 * r))
+            let rim_pos = c.add(v3(-0.6 * r, 2.6 * r, -2.3 * r))
+            let scale = r * r
+            s.area_light(card, key_pos, c, up, 1.9 * r, 2.4 * r, v3(145.0 * scale, 132.0 * scale, 114.0 * scale))
+            s.area_light(card, fill_pos, c, up, 1.6 * r, 2.4 * r, v3(58.0 * scale, 76.0 * scale, 108.0 * scale))
+            s.area_light(card, rim_pos, c, up, 2.8 * r, 1.0 * r, v3(108.0 * scale, 118.0 * scale, 144.0 * scale))
+        }
+    }
+}

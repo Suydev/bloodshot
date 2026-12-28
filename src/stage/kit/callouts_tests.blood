@@ -1,0 +1,64 @@
+/// Unit tests for 3D-projected zero-crossing callout layout solver.
+namespace bloodshot
+
+test "bloodshot.callouts: solve_callouts separates left/right columns with monotonic non-crossing Y" {
+    let cam = Camera3D {
+        eye: v3(0.0, 1.0, 6.0)
+        target: v3(0.0, 1.0, 0.0)
+        focus_distance: 6.0
+        fov_y_deg: 36.0
+    }
+    let finder = cam.finder(1920.0 / 1080.0)
+    // Intentionally supply closely clustered 3D points on both sides to stress spacing relaxation.
+    let anchors = [
+        CalloutAnchor { key: "top_l", label: "上散热框架", world: v3(-0.35, 1.50, 0.0) }
+        CalloutAnchor { key: "mid_l", label: "真空灭弧室", world: v3(-0.30, 1.48, 0.0) }
+        CalloutAnchor { key: "bot_l", label: "绝缘拉杆", world: v3(-0.25, 1.46, 0.0) }
+        CalloutAnchor { key: "top_r", label: "上出线端子", world: v3(0.35, 1.52, 0.0) }
+        CalloutAnchor { key: "bot_r", label: "下软连接", world: v3(0.30, 0.45, 0.0) }
+        CalloutAnchor { key: "behind", label: "不可见锚点", world: v3(0.0, 1.0, 10.0) }
+    ]
+    let opts = CalloutOptions { canvas_w: 1920.0, canvas_h: 1080.0, min_gap: 56.0 }
+    let placed = solve_callouts(anchors, finder, opts)
+    // Behind-camera anchor must be filtered out; 5 visible anchors remain.
+    assert placed.len() == 5
+
+    // Verify monotonic Y ordering and minimum gap on each side (zero leader crossings!).
+    let prev_left_y = -1.0e6f32
+    let prev_right_y = -1.0e6f32
+    let left_count = 0u32
+    let right_count = 0u32
+    for p in placed {
+        if p.right_side {
+            if right_count > 0u32 { assert p.label_y >= prev_right_y + 55.5 }
+            assert std.f32.abs(p.label_x - p.pill_x) < 1.0e-3
+            assert p.knee_x < p.label_x
+            prev_right_y = p.label_y
+            right_count += 1u32
+        } else {
+            if left_count > 0u32 { assert p.label_y >= prev_left_y + 55.5 }
+            assert std.f32.abs(p.label_x - (p.pill_x + p.pill_w)) < 1.0e-3
+            assert p.knee_x > p.label_x
+            prev_left_y = p.label_y
+            left_count += 1u32
+        }
+        // CJK labels (at least 4 full-width chars at 22pt) must get full-width pill padding.
+        assert p.pill_w >= 22.0 * 4.0 + 30.0
+    }
+    assert left_count == 3u32 && right_count == 2u32
+}
+
+test "bloodshot.callouts: paint_callout_leaders emits 3 strokes per placement" {
+    let cam = Camera3D { eye: v3(0.0, 0.0, 5.0), target: v3(0.0, 0.0, 0.0), focus_distance: 5.0, fov_y_deg: 40.0 }
+    let finder = cam.finder(16.0 / 9.0)
+    let anchors = [
+        CalloutAnchor { key: "a", label: "外壳", world: v3(-0.5, 0.2, 0.0) }
+        CalloutAnchor { key: "b", label: "内芯", world: v3(0.5, -0.2, 0.0) }
+    ]
+    let opts = CalloutOptions {}
+    let placed = solve_callouts(anchors, finder, opts)
+    let sk = Sketch.new()
+    paint_callout_leaders(placed.view_of(), opts, mut sk)
+    assert sk.n == 6
+    assert sk.dropped == 0u32
+}

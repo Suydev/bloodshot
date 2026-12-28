@@ -1,0 +1,46 @@
+/// Unit tests for `Mesh3D.repair` and `Mesh3D.boundary_loops`.
+namespace bloodshot
+
+test "bloodshot.mesh: repair closes missing face pinhole on closed box" {
+    let m = Mesh3D {}
+    m.push_box(v3(-1.0, -1.0, -1.0), v3(1.0, 1.0, 1.0), 1.0)
+    // Remove the last two triangles (one full face = 4-edge hole).
+    let n = m.indices.len()
+    let trimmed = Vec.with_capacity<u32>(n - 6)
+    for i in 0..(n - 6) { trimmed.push(m.indices[i]) }
+    m.indices = move trimmed
+
+    let (repaired, outcome) = m.repair(MeshRepairOptions { weld_epsilon: 1.0e-4, max_hole_edges: 64u32 })
+    assert outcome.welded_vertices > 0u32
+    assert outcome.holes_filled == 1u32
+    assert outcome.triangles_added == 2u32
+    assert outcome.remaining_boundary_edges == 0u32
+    assert repaired.indices.len() == 36
+}
+
+test "bloodshot.mesh: repair respects max_hole_edges cap and preserves large open bores" {
+    // Open cylinder (no caps) with 24 segments -> two 24-edge boundary loops.
+    let cyl = Mesh3D.cylinder(1.0, 2.0, 24, false)
+    let (kept_open, out_open) = cyl.repair(MeshRepairOptions { weld_epsilon: 1.0e-4, max_hole_edges: 16u32 })
+    assert out_open.holes_filled == 0u32
+    assert out_open.remaining_boundary_edges == 48u32
+    assert kept_open.indices.len() == cyl.indices.len()
+
+    // Raising max_hole_edges to 32 seals both 24-edge rims cleanly.
+    let (_, out_sealed) = cyl.repair(MeshRepairOptions { weld_epsilon: 1.0e-4, max_hole_edges: 32u32 })
+    assert out_sealed.holes_filled == 2u32
+    assert out_sealed.remaining_boundary_edges == 0u32
+    assert out_sealed.triangles_added == 44u32
+}
+
+test "bloodshot.mesh: repair prunes degenerate triangles" {
+    let m = Mesh3D {}
+    m.push_box(v3(-0.5, -0.5, -0.5), v3(0.5, 0.5, 0.5), 1.0)
+    // Append a collapsed sliver triangle.
+    m.indices.push(0u32)
+    m.indices.push(0u32)
+    m.indices.push(1u32)
+    let (_, out) = m.repair(MeshRepairOptions { weld_epsilon: 1.0e-4, max_hole_edges: 16u32 })
+    assert out.removed_degenerate == 1u32
+    assert out.remaining_boundary_edges == 0u32
+}
