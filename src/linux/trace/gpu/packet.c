@@ -2,8 +2,14 @@
 // A leaf references a count plus either IDs or triples of absolute vertex
 // indices and the local triangle ID (the stable equal-t tie breaker).
 #include "packet.h"
+#include "../fuzz.h"
 #include "../reservoir.h"
 #include "../probes.h"
+
+// Reserve data[0..FuzzWords) for the 32x32x3 LTC sheen LUT so fuzz.wgsl.inc
+// reads the bound table via indexAt() instead of a 12 KiB WGSL const array.
+enum { FuzzWords=sizeof k_fuzz_ltc/sizeof k_fuzz_ltc[0] };
+static_assert(FuzzWords==3072 && sizeof k_fuzz_ltc==FuzzWords*4 && FuzzWords%4==0);
 
 typedef struct {
   Node *nodes;
@@ -111,12 +117,15 @@ const char *pt_layout(const Exposure *e,bool triangles,Layout *p) {
     const char *mode=getenv("BLOODSHOT_TRACE");
     if (!mode || strcmp(mode,"wgpu")) return "Scene3D matte AOV is unsupported on wgpu";
   }
-  for (unsigned j=0;j<w->count;j++)
+  for (unsigned j=0;j<w->count;j++) {
     if (mat_ext_active(w->objects[j].ext,w->objects[j].mask!=0u))
       return "Scene3D MatExt is unsupported on wgpu";
+    // The shader only has the Burley profile, which lets no light through thin parts.
+    if (w->objects[j].m.lamp.z<=-1) return "Scene3D random-walk subsurface is unsupported on wgpu";
+  }
   if (e->width>65535*8) return "Scene3D width exceeds wgpu dispatch limit";
   if (w->count*sizeof(DrawPacket)>BS_STORAGE_LIMIT) return "Scene3D draws exceed a 128 MiB wgpu binding";
-  *p=(Layout){.vertices=bank->packed_nv/8,.triangles=triangles};
+  *p=(Layout){.words=FuzzWords,.vertices=bank->packed_nv/8,.triangles=triangles};
   // Align the final BLAS as well as the end of the bank. If a pose
   // replaces it, its first leaf never shares a texel with the prefix.
   size_t last=bank->ns/4-1;
@@ -211,6 +220,10 @@ static const char *hierarchy(Compute *g,TraceBuffers *b,const World *w,const Lay
     free(s.nodes);
     free(s.words);
     return "cannot pack Scene3D hierarchy";
+  }
+  if (replace) {
+    memcpy(s.words,k_fuzz_ltc,sizeof k_fuzz_ltc);
+    s.nw=FuzzWords;
   }
   if (first<meshes) {
     size_t cut=replace ? 0 : 8ull*bank->meshes[first].span.start;

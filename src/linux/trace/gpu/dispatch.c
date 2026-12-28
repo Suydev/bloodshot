@@ -293,6 +293,8 @@ static void unpack(void *ptr,unsigned y) {
     if (e->budget) {
       Guide *guide=e->guide+at;
       if (guide->id!=p->id) { guide->id=UINT32_MAX-1; guide->tint=rgb(1); }
+      // As on the host, a pinhole ray that missed keeps the sampled distance.
+      else if (guide->second<=0 && p->second>0) guide->second=p->second;
     } else if (e->guide) e->guide[at]=(Guide){.normal=p->normal_z.xyz,.tint=p->tint_rough.xyz,
                  .local=rgb(0),.z=p->normal_z.w,.rough=p->tint_rough.w,.id=p->id,.second=p->second};
   }

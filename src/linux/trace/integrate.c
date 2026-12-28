@@ -339,7 +339,10 @@ static inline __attribute__((always_inline)) V path(
       Ray contact={offset(s.p,s.geometric),dir};
       if (found(pt_hit(w,contact,time,Shadow,0,w->contact_range))) l.kd*=1-w->contact_loss;
     }
-    if ((m->close_z.w>0 || peak(m->media.xyz)>0) && s.front) weight*=pt_diffuse(w,h.id,time,width,n,key,&s,&l);
+    if ((m->close_z.w>0 || peak(m->media.xyz)>0) && s.front) {
+      weight*=pt_diffuse(w,h.id,time,width,n,key,&s,&l);
+      if (m->lamp.z<=-1.f && !(peak(weight)>0.f)) break;
+    }
     float water=0;
     V water_n=m->scatter.w ? s.coat_frame.z : s.geometric;
     if (s.water>0) {
@@ -561,7 +564,11 @@ static inline __attribute__((always_inline)) void pixels(void *ptr,unsigned y,bo
       for (unsigned k=0;k<PtLightGroupCount;k++) e->groups[pixel].g[k]=gsum.g[k]*scale;
     }
     if (e->guide) {
-      if (e->budget) { mixed|=e->guide[pixel].id!=guide.id; guide=e->guide[pixel]; }
+      if (e->budget) {
+        float sec=guide.second;
+        mixed|=e->guide[pixel].id!=guide.id; guide=e->guide[pixel];
+        if (!mixed && !(guide.second>0) && sec>0) guide.second=sec;
+      }
       if (mixed) { guide.id=Mixed; guide.tint=rgb(1); }
       e->guide[pixel]=guide;
     }

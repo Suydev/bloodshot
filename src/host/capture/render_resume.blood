@@ -4,7 +4,7 @@
 /// that looks complete. A `meta.json` stamp rejects mismatched render settings before drawing.
 namespace bloodshot
 
-priv const RESUME_STAMP_VERSION: u32 = 1u32
+priv const RESUME_STAMP_VERSION: u32 = 3u32
 priv const PNG_MIN_BYTES: u64 = 57u64
 
 /// Metadata stamp stored in `<out>.resume/meta.json` (or `<dir>/.resume.json` for `--stills`).
@@ -32,6 +32,10 @@ priv struct ResumeStamp {
     priv dither: bool
     priv negative: bool
     priv views: str
+    @std.Json(raw: true)
+    priv params: str = ""
+    @std.Json(raw: true)
+    priv env: str = ""
 }
 
 priv fn format_shutter_mode(blur: BlurConfig) -> str {
@@ -55,6 +59,8 @@ priv fn resume_stamp_for_render(
     transparent: bool,
     straight: bool,
     shutter_ranges: str = "",
+    params: str = "{}",
+    env: str = "{}",
 ) -> ResumeStamp {
     ResumeStamp {
         version: RESUME_STAMP_VERSION
@@ -78,6 +84,8 @@ priv fn resume_stamp_for_render(
         dither: blur.dither
         negative: false
         views: ""
+        params: params.clone()
+        env: env.clone()
     }
 }
 
@@ -89,68 +97,22 @@ priv fn resume_stamp_for_stills(
     views: Option<str>,
     shutter_ranges: str = "",
     transparent: bool = false,
+    params: str = "{}",
+    env: str = "{}",
 ) -> ResumeStamp {
     let views_text = match views {
         .Some(v) => v.clone()
         .None => ""
     }
+    let base = resume_stamp_for_render(spec, blur, 0, 0, transparent, false, shutter_ranges, params, env)
     ResumeStamp {
-        version: RESUME_STAMP_VERSION
         kind: "stills"
         width: output.width_px.to_u64().to_u32()
         height: output.height_px.to_u64().to_u32()
-        fps: spec.fps.to_u64().to_u32()
-        start_frame: 0
-        end_frame: 0
-        scale: spec.scale.factor()
-        deep: spec.deep
-        trace_detail: spec.trace_detail
-        temporal_merge: spec.temporal_merge
-        temporal_loop: spec.temporal_loop
-        transparent
-        straight: false
-        shutter_deg: spec.shutter_deg.to_u64().to_u16()
-        shutter_mode: format_shutter_mode(blur)
-        shutter_ranges: shutter_ranges.clone()
-        shutter_kernel: kernel_label(blur.kernel)
-        dither: blur.dither
         negative
         views: views_text
+        ..base
     }
-}
-
-priv fn push_mismatch(mut diffs: Vec<str>, label: str, old_val: str, new_val: str) {
-    diffs.push("$label $old_val != $new_val")
-}
-
-priv fn describe_resume_mismatch(existing: ResumeStamp, expected: ResumeStamp) -> str {
-    let diffs: Vec<str> = []
-    if existing.version != expected.version { push_mismatch(mut diffs, "version", "${existing.version}", "${expected.version}") }
-    if existing.kind != expected.kind { push_mismatch(mut diffs, "kind", existing.kind, expected.kind) }
-    if existing.width != expected.width { push_mismatch(mut diffs, "width", "${existing.width}", "${expected.width}") }
-    if existing.height != expected.height { push_mismatch(mut diffs, "height", "${existing.height}", "${expected.height}") }
-    if existing.fps != expected.fps { push_mismatch(mut diffs, "fps", "${existing.fps}", "${expected.fps}") }
-    if existing.start_frame != expected.start_frame { push_mismatch(mut diffs, "start_frame", "${existing.start_frame}", "${expected.start_frame}") }
-    if existing.end_frame != expected.end_frame { push_mismatch(mut diffs, "end_frame", "${existing.end_frame}", "${expected.end_frame}") }
-    if existing.scale != expected.scale { push_mismatch(mut diffs, "scale", "${existing.scale}", "${expected.scale}") }
-    if existing.deep != expected.deep { push_mismatch(mut diffs, "deep", "${existing.deep}", "${expected.deep}") }
-    if existing.trace_detail != expected.trace_detail { push_mismatch(mut diffs, "trace_detail", "${existing.trace_detail}", "${expected.trace_detail}") }
-    if existing.temporal_merge != expected.temporal_merge { push_mismatch(mut diffs, "temporal_merge", "${existing.temporal_merge}", "${expected.temporal_merge}") }
-    if existing.temporal_loop != expected.temporal_loop { push_mismatch(mut diffs, "temporal_loop", "${existing.temporal_loop}", "${expected.temporal_loop}") }
-    if existing.transparent != expected.transparent { push_mismatch(mut diffs, "transparent", "${existing.transparent}", "${expected.transparent}") }
-    if existing.straight != expected.straight { push_mismatch(mut diffs, "straight", "${existing.straight}", "${expected.straight}") }
-    if existing.shutter_deg != expected.shutter_deg { push_mismatch(mut diffs, "shutter_deg", "${existing.shutter_deg}", "${expected.shutter_deg}") }
-    if existing.shutter_mode != expected.shutter_mode { push_mismatch(mut diffs, "shutter_mode", existing.shutter_mode, expected.shutter_mode) }
-    if existing.shutter_ranges != expected.shutter_ranges {
-        let old_r = if existing.shutter_ranges.is_empty() { "none" } else { existing.shutter_ranges.clone() }
-        let new_r = if expected.shutter_ranges.is_empty() { "none" } else { expected.shutter_ranges.clone() }
-        push_mismatch(mut diffs, "shutter_ranges", old_r, new_r)
-    }
-    if existing.shutter_kernel != expected.shutter_kernel { push_mismatch(mut diffs, "shutter_kernel", existing.shutter_kernel, expected.shutter_kernel) }
-    if existing.dither != expected.dither { push_mismatch(mut diffs, "dither", "${existing.dither}", "${expected.dither}") }
-    if existing.negative != expected.negative { push_mismatch(mut diffs, "negative", "${existing.negative}", "${expected.negative}") }
-    if existing.views != expected.views { push_mismatch(mut diffs, "views", existing.views, expected.views) }
-    std.text.join(diffs, ", ")
 }
 
 priv fn resume_stage_dir(out_path: str) -> str {
@@ -202,8 +164,10 @@ priv fn purge_resume_tmp_files(dir: str) needs { std.sys.Fs } fails { Error } {
     }
 }
 
-/// Ensures `stamp_path` matches `expected`, or writes it atomically when absent.
-priv fn check_or_write_resume_stamp(dir: str, stamp_path: str, expected: ResumeStamp) needs { std.sys.Fs } fails { Error } {
+/// Ensures `<dir>/<stamp_name>` matches `expected`, or writes it atomically when absent
+/// and `dir` contains no unstamped frame outputs.
+priv fn check_or_write_resume_stamp(dir: str, stamp_name: str, expected: ResumeStamp, allow_exr: bool) needs { std.sys.Fs } fails { Error } {
+    let stamp_path = std.path.join_in(std.path.host_flavor(), dir, stamp_name)
     let present = try { std.sys.Fs.exists(stamp_path)? } catch {
         std.sys.IoError { .. } => fail err(ErrorKind.Io, "resume: cannot check '$stamp_path'")
     }
@@ -221,6 +185,7 @@ priv fn check_or_write_resume_stamp(dir: str, stamp_path: str, expected: ResumeS
         }
         return
     }
+    reject_unstamped_frames(dir, stamp_name, allow_exr)?
     let encoded = std.json.encode(expected)
     write_file_via_tmp(stamp_path, std.bytes.of_str(encoded))?
 }
@@ -229,8 +194,7 @@ priv fn prepare_resume_dir(stage_dir: str, expected: ResumeStamp) needs { std.sy
     try { std.sys.Fs.make_dir_all(stage_dir)? } catch {
         std.sys.IoError { .. } => fail err(ErrorKind.Io, "resume: failed to create '$stage_dir'")
     }
-    let stamp_path = std.path.join_in(std.path.host_flavor(), stage_dir, "meta.json")
-    check_or_write_resume_stamp(stage_dir, stamp_path, expected)?
+    check_or_write_resume_stamp(stage_dir, "meta.json", expected, false)?
     purge_resume_tmp_files(stage_dir)?
 }
 
@@ -327,10 +291,11 @@ priv fn prepare_stills_resume(
     views: Option<str>,
     shutter_ranges: str = "",
     transparent: bool = false,
+    params: str = "{}",
+    env: str = "{}",
 ) needs { std.sys.Fs } fails { Error } {
-    let stamp = resume_stamp_for_stills(output, spec, blur, negative, views, shutter_ranges, transparent)
-    let stamp_path = std.path.join_in(std.path.host_flavor(), dir, ".resume.json")
-    check_or_write_resume_stamp(dir, stamp_path, stamp)?
+    let stamp = resume_stamp_for_stills(output, spec, blur, negative, views, shutter_ranges, transparent, params, env)
+    check_or_write_resume_stamp(dir, ".resume.json", stamp, true)?
 }
 
 priv fn stills_frame_ready(
@@ -623,6 +588,8 @@ priv fn render_video_resumable<Rig: Painter>(
     blur: BlurConfig,
     shutter_ranges: [ShutterRange],
     include_audio: bool,
+    params: str = "{}",
+    env: str = "{}",
 ) -> (RenderStats, u64) needs {
     std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, ui.WindowHost, Host, TextHost
 } fails { Error } {
@@ -638,7 +605,7 @@ priv fn render_video_resumable<Rig: Painter>(
     let straight = (std.os.target_os() == 0u8 || std.os.target_os() == 2u8) && options.transparent
         && (options.format is Format.MovProRes4444 | Format.WebmVp9)
     let stage_dir = resume_stage_dir(out_path)
-    let stamp = resume_stamp_for_render(spec, blur, start_frame, end_frame, options.transparent, straight, format_shutter_ranges(shutter_ranges))
+    let stamp = resume_stamp_for_render(spec, blur, start_frame, end_frame, options.transparent, straight, format_shutter_ranges(shutter_ranges), params, env)
     prepare_resume_dir(stage_dir, stamp)?
 
     let w = spec.width_px.to_u64().to_u32()

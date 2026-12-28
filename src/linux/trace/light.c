@@ -391,7 +391,6 @@ static V visibility_skipped(const World *w,V p,V d,float length,float time,float
       pt_null_medium_shadow_solid(w,p,d,start,end,time,ignore,&h);
     const Object *o=w->objects+h.id;
     const Material *m=&o->m;
-    const uint8_t prio=pt_obj_prio(o);
     if (ignore && !m->finish.w && (((unsigned)m->origin.w>>1)&255u)==ignore) {
       // A source inside its own housing still sees every other caster.
       if (skipped) *skipped=true;
@@ -417,7 +416,7 @@ static V visibility_skipped(const World *w,V p,V d,float length,float time,float
       seg_start=h.t;
       if (peak(tau)<=0.f) return rgb(0);
     } else if (m->finish.w==BS_DRAW_INSTANCE && ((uint32_t)m->origin.w&BS_DRAW_TRANSPARENT_SHADOWS_BIT) &&
-               pt_obj_is_dielectric(o,prio) && m->lamp.w>0) {
+               pt_obj_is_dielectric(o,pt_obj_prio(o)) && m->lamp.w>0) {
       if (m->media.w>0) {
         if (++trans_hits>8) return rgb(0);
         float f0=sq((m->medium.w-1)/(m->medium.w+1));
@@ -426,26 +425,29 @@ static V visibility_skipped(const World *w,V p,V d,float length,float time,float
         V omR=rgb(1)-R;
         tau*=((omR*omR)*T/vmax(rgb(1)-(R*R)*(T*T),rgb(1.e-6f)))*m->lamp.w;
       } else {
-        // The loss depends on what lies on the other side: liquid against
-        // glass reflects far less than liquid against air.
-        const int32_t id=(int32_t)h.id,cur=pt_medium_top(&media);
         Surface sf=pt_surface(w,h,(Ray){p,d},time,0,(Axes){0},false,false);
-        bool hidden=pt_medium_false_boundary(&media,id,prio,sf.front);
-        float eta=hidden ? 1 : pt_medium_eta(w->objects,&media,id,prio,m->medium.w,sf.front,0);
-        if (fabsf(eta-1)>=1.e-4f) {
+        uint8_t hit_prio=pt_obj_prio(o);
+        int32_t cur=pt_medium_top(&media),hit_id=(int32_t)h.id;
+        bool false_b=pt_medium_false_boundary(&media,hit_id,hit_prio,sf.front);
+        float eta=false_b ? 1.f : pt_medium_eta(w->objects,&media,hit_id,hit_prio,m->medium.w,sf.front,0.f);
+        if (fabsf(eta-1.f)>=1.e-4f) {
           if (++trans_hits>8) return rgb(0);
-          float f0=sq((eta-1)/(eta+1)),omc=1-sat(fabsf(dot(d,sf.geometric)));
-          tau*=1-lo(f0+(1-f0)*sq(sq(omc))*omc,.92f);
+          float f0=sq((eta-1.f)/(eta+1.f));
+          float omc=1-sat(fabsf(dot(d,sf.geometric)));
+          float F=lo(f0+(1-f0)*sq(sq(omc))*omc,.92f);
+          tau*=1-F;
         }
         if (cur>=0) tau*=pt_shadow_segment_tau(w,&w->objects[cur],p,d,seg_start,h.t,time,k,seed);
         else if (!sf.front) tau*=pt_shadow_segment_tau(w,o,p,d,seg_start,h.t,time,k,seed);
         else if (has_med && w->med_analytic) tau*=pt_analytic_null_tau(w,p,d,seg_start,h.t,time,k,seed);
-        if (sf.front) pt_medium_push(&media,id,prio);
-        else {
-          pt_medium_remove(&media,id);
-          if (!hidden) {
+        if (sf.front) {
+          pt_medium_push(&media,hit_id,hit_prio);
+        } else {
+          pt_medium_remove(&media,hit_id);
+          if (!false_b) {
             tau*=m->lamp.w;
-            if (!pt_medium_of_obj(w,o) && peak(m->medium.xyz)<=0.f) tau*=m->base.xyz;
+            bool has_hm=has_med && pt_medium_of_obj(w,o)!=NULL;
+            if (!has_hm && peak(m->medium.xyz)<=0.f) tau*=m->base.xyz;
           }
         }
         seg_start=h.t;
