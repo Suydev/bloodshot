@@ -57,8 +57,7 @@ fn path(lens0:Lens,p:vec2u,n0:Net,time:f32,count:u32)->Sample {
     var splitWidth=0.;
     var splitMask=4u;
     for(var branch=0u;branch<2u;branch++) {
-    if(branch==1u) {
-        if(!splitActive) {break;}
+    if(hasThin && branch==1u) {
         r=splitRay;weight=splitWeight;mask=splitMask;width=splitWidth;
         spread=2.*lens0.slope/f32(cam.size.y);minAlpha=0.;pdf=0.;lastDist=0.;lambda=0.;start=0.;
         lastGloss=vec3f(1);fireShare=vec3f(1);fogDist=0.;fogOp=0.;
@@ -291,7 +290,7 @@ fn path(lens0:Lens,p:vec2u,n0:Net,time:f32,count:u32)->Sample {
         }
         let bounce=reflectionMask(m.closeY.w);
         if(glass) {
-            if(m.finish.w==0. && m.media.w>0.) {
+            if(hasThin && m.finish.w==0. && m.media.w>0.) {
                 let eta=1./m.medium.w;
                 let ci=saturate(abs(dot(r.d,s.axes[2])));
                 let ctRaw=sqrt(saturate(1.-eta*eta*(1.-ci*ci)));
@@ -526,6 +525,8 @@ fn path(lens0:Lens,p:vec2u,n0:Net,time:f32,count:u32)->Sample {
             start=fiberExit(s,l.id,r,time,far,mask);
         } else {r=Ray(offset(s.point,select(s.geometric,-s.geometric,back)),d);}
     }
+    // Only thin glass splits off a second path.
+    if(!hasThin || !splitActive) {break;}
     }
     if(split) {
         let d=sample.diff+(sample.light-sumAfter0)*diffPart;

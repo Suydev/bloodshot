@@ -153,7 +153,10 @@ through nested glass (`transparent_shadows`) are still fixed only here.
 In a test scene with both, the GPU and CPU pictures differ by 3 parts in a million. Scenes without
 these materials run the same shader as before.
 
-`celadon` renders at the same speed as before these fixes. In four stills, at most 437 of 2 million pixels
+Upstream's thin glass code is left out of scenes without thin glass, because it slowed `celadon` by about 15%.
+With everything merged, a `celadon` frame takes about 3% longer than before upstream's #385.
+
+Our own glass fixes didn't slow `celadon`. In four stills, at most 437 of 2 million pixels
 changed, each by 1 of 255 levels, so its frame hashes are different.
 
 [Path tracer bugs found on the DGX Spark](spark-issues.md) has the evidence for each of these bugs, and

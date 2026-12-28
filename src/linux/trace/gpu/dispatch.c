@@ -74,7 +74,7 @@ static const char kernels[]={
 
 enum { MapsOn=1, GlossOn=2, GlassOn=4, DetailOn=8, CoatOn=16, AirOn=32, DiOn=64, GridOn=128,
        PaneOn=256, StarOn=512, PaintOn=1024, LocalOn=2048, SkinOn=4096, FiberOn=8192, FuzzOn=16384, PomOn=32768, Paged=65536,
-           FireOn=131072, MediaOn=262144, QueryOn=524288, NestedOn=1048576, FrostOn=2097152, Cache=12 };
+           FireOn=131072, MediaOn=262144, QueryOn=524288, NestedOn=1048576, FrostOn=2097152, ThinOn=4194304, Cache=12 };
 typedef struct {
   uint64_t used;
   unsigned key;
@@ -155,6 +155,7 @@ static unsigned capability(const Exposure *e) {
     if (!m->finish.w && (m->film.w!=1 || m->emit.w || m->base.w>0 || m->pbr.z!=0)) key|=GlossOn;
     if (m->medium.w>1) key|=GlassOn;
     if (m->medium.w>1 && !m->finish.w && m->lamp.y>0) key|=FrostOn;
+    if (m->medium.w>1 && !m->finish.w && m->media.w>0) key|=ThinOn;
     if (m->maps.x || m->maps.y || m->maps.z || m->pbr.x || m->pbr.y || m->pbr.z ||
         m->y.w || m->scatter.w ||
         (m->finish.w==BS_DRAW_INSTANCE && (m->aux_maps.x || m->aux_maps.y || m->aux_maps.z)) ||
@@ -192,9 +193,9 @@ static Kernels *compile(Compute *g,SharedCache *sc,unsigned key,bool seed,bool b
     size_t tlen=strlen(thermal),mlen=strlen(media_hdr),hlen=strlen(header),wlen=strlen(walk);
     char *source=malloc(640+tlen+mlen+hlen+wlen+sizeof kernels);
     if (!source) return NULL;
-    int n=snprintf(source,640,"%sconst hasQuery=%s;\nconst hasNested=%s;\nconst hasFrost=%s;\n",
+    int n=snprintf(source,640,"%sconst hasQuery=%s;\nconst hasNested=%s;\nconst hasFrost=%s;\nconst hasThin=%s;\n",
                    key&QueryOn ? "enable wgpu_ray_query;\n" : "",key&QueryOn ? "true" : "false",
-                   key&NestedOn ? "true" : "false",key&FrostOn ? "true" : "false");
+                   key&NestedOn ? "true" : "false",key&FrostOn ? "true" : "false",key&ThinOn ? "true" : "false");
     for (unsigned i=0;i<sizeof flags/sizeof flags[0];i++) {
       int written=snprintf(source+n,640-n,"const has%s=%s;\n",flags[i],key&(1u<<i) ? "true" : "false");
       if (written<0 || n+written>=640) { free(source); return NULL; }

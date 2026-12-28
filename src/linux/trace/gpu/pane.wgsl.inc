@@ -57,7 +57,7 @@ fn visibilitySkipped(r:Ray,dist:f32,time:f32,first:f32,skip:u32)->vec4f {
                 if(m.lamp.x>0.) {trans*=clearShare(m,r.o+h.t*r.d,ci,0.);}
             }
         } else if(hasGlass && m.finish.w==0. && (u32(m.offset.w)&512u)!=0u && m.medium.w>1. && m.lamp.w>0.) {
-            if(m.media.w>0.) {
+            if(hasThin && m.media.w>0.) {
                 transHits+=1u;
                 if(transHits>8u) {return vec4f(0);}
                 var R=vec3f(sq((m.medium.w-1.)/(m.medium.w+1.)));
@@ -96,7 +96,7 @@ fn visibilitySkipped(r:Ray,dist:f32,time:f32,first:f32,skip:u32)->vec4f {
             }
         } else if(clearShadow && m.medium.w>1. && m.optic.z==0.) {
             let f0=sq((m.medium.w-1.)/(m.medium.w+1.));
-            if(m.finish.w==0. && m.media.w>0.) {
+            if(hasThin && m.finish.w==0. && m.media.w>0.) {
                 if(m.lamp.w<=0.) {return vec4f(0);}
                 var R=vec3f(f0);
                 if(m.film.x>0.) {R=reflectance(h.id,1.);}
