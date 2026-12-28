@@ -215,3 +215,8 @@ test "bloodshot.gpu: Linux GPU denoiser matches the CPU filter on every surface,
         assert worst < 0.0005
     }
 }
+
+test "bloodshot.capture: --resume won't mix frames from different Linux GPU settings" {
+    let env = format_resume_env_json([("BLOODSHOT_RAY_QUERY", "0"), ("BLOODSHOT_GPU_DENOISE", "0")])
+    assert env == "{\"BLOODSHOT_GPU_DENOISE\":\"0\",\"BLOODSHOT_RAY_QUERY\":\"0\"}"
+}

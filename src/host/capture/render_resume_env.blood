@@ -6,7 +6,8 @@
 /// reads in `src/gpu/pathtrace_overrides.h`, `src/gpu/light_tree.h`,
 /// `src/mac/pathtrace_oidn_mac.m`, `src/mac/pathtrace_aov_mac.m`,
 /// `src/mac/pathtrace_impact_bridge_mac.m`, `src/linux/trace/aov.c`,
-/// `src/linux/trace/gpu/dispatch.c`, and `src/win/gpu.h`.
+/// `src/linux/trace/gpu/dispatch.c`, `src/linux/trace/gpu/denoise.c`, `src/linux/compute.c`,
+/// and `src/win/gpu.h`.
 ///
 /// `BLOODSHOT_PARAMS`, `BLOODSHOT_TRACE_DETAIL`, and `BLOODSHOT_TEMPORAL_MERGE` are already
 /// recorded in `ResumeStamp` (`params`, `trace_detail`, `temporal_merge`) and are not
@@ -29,8 +30,10 @@ priv fn resume_env_override_names() -> Vec<str> {
         "BLOODSHOT_DENOISE_F32",
         "BLOODSHOT_DENOISE_QUALITY",
         "BLOODSHOT_FILTER_GLOSSY",
+        "BLOODSHOT_GPU_DENOISE",
         "BLOODSHOT_IMPACT_CONTROL",
         "BLOODSHOT_LIGHT_TREE",
+        "BLOODSHOT_RAY_QUERY",
         "BLOODSHOT_SPP",
         "BLOODSHOT_TRACE",
         "BLOODSHOT_WGPU_BACKEND",

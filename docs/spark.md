@@ -129,7 +129,10 @@ Upstream has since fixed most of them, and the fork now uses its code for these:
 - **`candidates`** in `Trace3D` barely reduced noise.
 - **Bad input** that the Mac refuses was accepted: instances that go flat partway through the shutter, and
   invalid hair maps.
-- **The `orb`, `comet_trail`, `shockwave` and `anamorphic_flare` stamps** never compiled on Linux.
+- **The `orb`, `comet_trail`, `shockwave` and `anamorphic_flare` stamps** never compiled on Linux, and a
+  stamp frame that was too large failed without saying why.
+- **Glossy reflections in temporal shots** bled into the dark gaps beside them. Upstream fixed the CPU
+  tracer and denoiser. The fork makes the same two changes to its GPU ones.
 
 These are still fixed only here:
 
@@ -137,7 +140,9 @@ These are still fixed only here:
   embedded in a model. Mid-grey, 128, came back as 186. Upstream's #441 fixed the same bug for stills.
 - **The denoiser left a line across flat surfaces** where they ran out of focus: grain on one side,
   smooth on the other. It now blends the two.
-- **A refused stamp says why.** Before, it failed without a message.
+- **Random-walk skin** (`subsurface_random_walk`) let no light through thin, backlit parts. Upstream added it
+  to the CPU tracer, but its GPU tracer still swaps in a simpler model without a warning. The fork sends
+  those scenes to the CPU tracer, so they're right but slower.
 
 ### Nested and frosted glass
 
@@ -147,8 +152,8 @@ These are still fixed only here:
   `dielectric_priority` still works, but moves the scene to the slower CPU tracer.
 - **Frosted glass** (`transmission_roughness`) works on the GPU. Before, it rendered clear.
 
-Upstream has since fixed most of this too, and the fork uses its code where it does. Coloured shadows
-through nested glass (`transparent_shadows`) are still fixed only here.
+Upstream has since fixed most of this too, and the fork uses its code where it does. On the GPU, coloured
+shadows through nested glass (`transparent_shadows`) are still fixed only here.
 
 In a test scene with both, the GPU and CPU pictures differ by 3 parts in a million. Scenes without
 these materials run the same shader as before.
@@ -173,6 +178,7 @@ typeface.
 - `setup` stops with a clear message if Clang is older than 19, FFmpeg is older than 8.0, or
   `glslc` is missing. Before, you found out later from an unclear build or render error.
 - `./scripts/bloodshot frames` finds the arm64 ImageMagick headers.
+- `./scripts/bloodshot check` passes on the Spark, with all 2,689 tests.
 - `./scripts/bloodshot check` gives each test 600 seconds on Linux, as it does on macOS. On a
   first run, compiling shaders pushed four tests past the old 30 second limit.
 - `bloodshot update` no longer offers the x86-64 build to an arm64 machine. There is no
@@ -180,14 +186,8 @@ typeface.
 
 ## Known limits
 
-- **`./scripts/bloodshot check` doesn't pass.** It stops at the test step with 2,666 of 2,668
-  tests passing. Every other step passes. The 2 failures also fail on the upstream version this
-  fork started from:
-  - **Random-walk skin** isn't built for Linux, so no light comes through thin, backlit parts.
-  - **Glossy reflections in temporal shots** come out slightly softer than on the Mac. The Linux
-    denoiser is tuned differently, and misses that test's limit by 6%.
 - **Some scenes use the slower CPU tracer.** It takes over by itself for alpha cutouts
-  (`alpha_map`), `holdout`, light-group exports, `PassReveal3D`, and the newer layered `Fog` and `Air3D`
+  (`alpha_map`), random-walk skin, `holdout`, light-group exports, `PassReveal3D`, and the newer layered `Fog` and `Air3D`
   settings, which upstream hasn't built for the GPU on Linux.
 - **`split_glass` only works on thin glass.** On solid glass it has no effect, so reflections stay noisier. Use
   more samples.
@@ -213,7 +213,7 @@ typeface.
   share a single copy of FFmpeg and wgpu-native.
   After pulling a change to `scripts/patches/`, run `./scripts/linux-arm64-setup.sh --force`
   there. An older copy still works, but may lack ray tracing.
-- **Newer upstream changes.** This fork includes upstream up to `3fd32d5` (28 December 2026).
+- **Newer upstream changes.** This fork includes upstream up to `90a73d9` (28 December 2026).
   For later ones, merge `dev` from `https://github.com/anomalyco/bloodshot`, then rerun
   `setup`.
 - **Your own FFmpeg.** Set `BLOODSHOT_FFMPEG_ROOT` to a prefix with `include/`, `lib/` and `bin/`.

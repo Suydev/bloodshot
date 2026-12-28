@@ -2,7 +2,7 @@
 
 Bugs in upstream Bloodshot that this fork fixes, with the evidence for each. None is reported
 upstream at the moment. We filed the first seven on 27 December 2026 as anomalyco/bloodshot #365 to
-#371 and withdrew them the same day. We found the other two later. All need a Mac test before we file them.
+#371 and withdrew them the same day. We found the others later. All need a Mac test before we file them.
 
 ## Before filing one upstream
 
@@ -20,24 +20,26 @@ upstream at the moment. We filed the first seven on 27 December 2026 as anomalyc
 Tested on a DGX Spark (Ubuntu 24.04.5, NVIDIA GB10, driver 580.196.07) with wgpu-native 29 from
 `setup`, which carries this fork's patches.
 
-| # | Bug | Upstream `3a29196` | Upstream `4559965` | This fork | macOS |
+| # | Bug | Upstream `3a29196` | Upstream since | This fork | macOS |
 |---|---|---|---|---|---|
 | 1 | Thin glass too bright, black when stacked, caustics missing or doubled | Fails on both (too bright on the GPU only) | Fixed in #385 | Fixed | Not tested |
 | 2 | Telephoto self-shadowing, and light through a panel's diagonal | Fails on both | Fixed in #385 | Fixed | Not tested |
 | 3 | Old light stays on backlit translucent sheets | Fails on both | Fixed in #385 | Fixed | Not tested |
 | 4 | `candidates` barely reduces noise | Fails on both | Fixed in #385 | Fixed | Not tested |
-| 5 | Four optical stamps don't compile, and a refused stamp gives no reason | Fails | Stamps fixed in #378. Still gives no reason (same code, not run) | Fixed | Not tested |
+| 5 | Four optical stamps don't compile, and a refused stamp gives no reason | Fails | Stamps fixed in #378, and the reason in #475 | Fixed | Not tested |
 | 6 | Bad shutter and hair input | Fails on both | Fixed in #378 | Fixed | Not tested |
-| 7a | Glass inside glass | Fails on both | Fixed in #362 (CPU) and #378 (GPU), except in `transparent_shadows`, which still fails on both | Fixed | Not tested |
+| 7a | Glass inside glass | Fails on both | Fixed in #362 (CPU) and #378 (GPU). `transparent_shadows` fixed in #475 on the CPU, but still fails on the GPU | Fixed | Not tested |
 | 7b | Frosted glass renders clear | Fails on the GPU | Fixed in #378 | Fixed | Not tested |
 | 8 | 16-bit PNGs load too bright | Same code, not run | Fails on both. Stills fixed in #441, but not textures in a model | Fixed | Not tested |
 | 9 | Denoiser leaves a line where a surface runs out of focus | Same code, not run | Fails on both | Fixed | Not tested, but probably fails |
+| 10 | Random-walk skin lets no light through | Fails on both | Fixed in #475 on the CPU, but still fails on the GPU | Fixed | Not tested |
 
 "Both" means the GPU (wgpu) and the CPU (`BLOODSHOT_TRACE=cpu`) tracer.
 
 Upstream's #378 and #385 credit #365 to #371, although we had withdrawn them. #378's author says its fixes
 bring Linux in line with macOS. Where upstream has a fix, this fork now uses it. **Left to report: 9, and
-the rest of 5, 7a and 8.** All four still fail on upstream `3fd32d5` (28 December 2026).
+the rest of 7a, 8 and 10.** All four still fail on upstream `146dcd1` (28 December 2026): 8 and 9 on both
+tracers, 7a and 10 on the GPU only.
 
 **No row has been tested on a Mac.** From reading the source, the Mac should be fine: its path tracer is
 separate code (`src/mac/`) that has a step for each case. The exceptions are the light leak in 2, which
@@ -58,7 +60,7 @@ T=src/host/tests
 set --
 for f in pathtrace_thin pathtrace_telephoto pathtrace_restir gpu_gfx gpu_mac_hardening \
          pathtrace_shutter pathtrace_groom pathtrace_nested pathtrace_optics \
-         pathtrace_photon pathtrace_rough_glass image_png16 pathtrace_focus_seam; do
+         pathtrace_photon pathtrace_rough_glass pathtrace_sss image_png16 pathtrace_focus_seam; do
   set -- "$@" --only $T/${f}_tests.blood
 done
 set -- "$@" --only src/host/image/flash_limit_tests.blood
@@ -82,7 +84,7 @@ bash ../mac-test.sh 2>&1 | tee ../mac-fork.log
 ./scripts/bloodshot pictures 2>&1 | tee ../mac-pictures.log
 ```
 
-On the Spark, the fork runs 72 tests here and all pass. The count can differ on
+On the Spark, the fork runs 77 tests here and all pass. The count can differ on
 upstream. Copy the results into the macOS column above.
 
 ## The bugs
@@ -160,7 +162,8 @@ sampling. It is 0.50 on the GPU (0.321 against 0.641) and 0.51 on the CPU (0.009
 
 ### 5. Optical stamps don't compile
 
-`gpu_gfx_tests.blood`. Fixed in `1ce3113` and `e19c83d`. The stamps now use upstream's fix from #378.
+`gpu_gfx_tests.blood`, `gpu_mac_hardening_tests.blood`. Fixed in `1ce3113` and `e19c83d`, now replaced by
+upstream's fixes from #378 and #475.
 
 - `orb`, `comet_trail`, `shockwave` and `anamorphic_flare` fail with
   `shader compile error: orb_pass: <stdin>:226: error: ')' : Expected`, or the same for the others.
@@ -193,8 +196,8 @@ replaced by upstream's fix from #378.
 | `transmission_roughness` 0, 0.08 and 0.25 (GPU only) | Blurrier each time | Identical, all clear |
 
 Upstream added nested glass to the CPU tracer in #362, and nested and frosted glass to the GPU in #378.
-This fork uses both. The `transparent_shadows` fix is still ours, and so are the switches that keep
-scenes without such glass on the faster shader.
+#475 fixed `transparent_shadows` on the CPU. This fork uses all three. The `transparent_shadows` fix on the GPU is
+still ours, and so are the switches that keep scenes without such glass on the faster shader.
 
 ### 8. 16-bit PNGs load too bright
 
@@ -224,3 +227,15 @@ The fix runs both rules in between and blends them, in `filter.c` and `denoise.w
 
 **This one is probably not a Linux bug.** The Mac's `pathtrace_resolve.metal.inc` makes the same switch
 (`blur>0`). We haven't changed it, because we can't test it.
+
+### 10. Random-walk skin lets no light through
+
+`pathtrace_sss_tests.blood`, "random-walk SSS false stays bit-identical to Burley and true transmits warm
+backlight".
+
+`subsurface_random_walk` is meant to let light through thin parts, such as an ear lit from behind. In the
+test, a thin backlit slab should pass more than 0.10 of the red light. On upstream's GPU tracer it passes 0.0.
+
+Upstream added it to the CPU tracer in #475. Its GPU shader still uses the simpler Burley model instead,
+and doesn't say so. A comment in `texture.wgsl.inc` shows that this is deliberate, so it's a missing feature
+more than a mistake. The fork refuses such scenes on the GPU in `packet.c`, which moves them to the CPU tracer.
