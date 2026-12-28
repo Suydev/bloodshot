@@ -1,0 +1,536 @@
+/// Aperitivo. Late sun crosses a cut tumbler on a frosted coaster. One ice cube slips,
+/// taps the glass, and the red light on the table shivers until the drink is still.
+/// 100 mm per scene unit. Try --params, then --set sun=9 or --set stain=0.6.
+namespace bloodshot.aperitivo
+
+priv fn v(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
+priv fn p(radius: f32, height: f32) -> bloodshot.Profile3D { bloodshot.profile3d(radius, height) }
+priv fn sin(x: f32) -> f32 { std.f32.sin(x) }
+priv fn cos(x: f32) -> f32 { std.f32.cos(x) }
+priv fn exp(x: f32) -> f32 { std.f32.exp(x) }
+
+// ── The clock ──────────────────────────────────────────────────────────────────────────────────
+priv const LENGTH_MS: u64 = 10000
+priv const SLIP_MS: u64 = 2300
+priv const CONTACT_MS: u64 = 2550
+priv const PULL_MS: u64 = 2640
+priv const PULL_SPAN_MS: u64 = 3000
+
+priv fn at_ms(ms: u64) -> f32 { bloodshot.secs(bloodshot.ms(ms)) }
+
+// ── The glass ──────────────────────────────────────────────────────────────────────────────────
+priv const COASTER_TOP: f32 = 0.066
+priv const GLASS_Y: f32 = 0.068
+priv const LEVEL: f32 = 0.60
+priv const WALL: f32 = 0.372 // inner radius at the waterline
+priv const LAP: f32 = 0.006 // the liquid reaches this far into the glass
+
+priv fn tumbler() -> bloodshot.Mesh3D {
+    let path = [
+        p(0.0, 0.014), p(0.22, 0.010), p(0.285, 0.003), p(0.31, 0.0), p(0.335, 0.004), p(0.352, 0.018)
+        p(0.360, 0.045), p(0.366, 0.08), p(0.375, 0.16), p(0.384, 0.26), p(0.391, 0.36), p(0.398, 0.46)
+        p(0.401, 0.52), p(0.403, 0.56), p(0.405, 0.60), p(0.408, 0.70), p(0.412, 0.80), p(0.416, 0.90)
+        p(0.4165, 0.925), p(0.414, 0.938), p(0.407, 0.945), p(0.400, 0.943), p(0.395, 0.934), p(0.392, 0.915)
+        p(0.3905, 0.88), p(0.386, 0.78), p(0.380, 0.68), p(0.372, 0.60), p(0.362, 0.50), p(0.351, 0.38)
+        p(0.339, 0.27), p(0.328, 0.205), p(0.312, 0.170), p(0.285, 0.144), p(0.235, 0.127), p(0.13, 0.118), p(0.0, 0.116)
+    ]
+    // Fourteen ridges stand proud of the wall and run out below the lip.
+    let cut: Vec<f32> = Vec.filled(path.len(), 0.0)
+    for i in 6..12 { cut[i] = 0.044 }
+    cut[5] = 0.022
+    cut[12] = 0.034
+    cut[13] = 0.009
+    bloodshot.Mesh3D.lathe_scalloped(path, cut, bloodshot.ScallopOptions {
+        segments: 392u32, flutes: 14u32, shape_power: 2.2, crease_deg: 60.0
+    })
+}
+
+priv fn coaster() -> bloodshot.Mesh3D {
+    bloodshot.Mesh3D.lathe([
+        p(0.0, 0.0), p(0.585, 0.0), p(0.602, 0.004), p(0.612, 0.014), p(0.616, 0.033)
+        p(0.612, 0.052), p(0.602, 0.062), p(0.585, COASTER_TOP), p(0.0, COASTER_TOP)
+    ], 160)
+}
+
+priv fn stone_uv(x: f32, z: f32) -> bloodshot.UV3D { bloodshot.UV3D { u: x / 4.5 + 0.37, v: -z / 4.5 + 0.61 } }
+/// A honed stone counter, 4.5 units of stone to the tile.
+priv fn counter() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    m.push_quad_uv([v(-14.0, 0.0, 9.0), v(14.0, 0.0, 9.0), v(14.0, 0.0, -4.4), v(-14.0, 0.0, -4.4)],
+        [stone_uv(-14.0, 9.0), stone_uv(14.0, 9.0), stone_uv(14.0, -4.4), stone_uv(-14.0, -4.4)], v(0.0, 1.0, 0.0))
+    m
+}
+
+// ── The drink ──────────────────────────────────────────────────────────────────────────────────
+// Standing waves of a round cup: J_m(k r) cos(m a) with J_m'(k) = 0 at the wall. The rates are
+// the capillary-gravity ones for a cup 74 mm across, so the big slosh takes 0.28 s.
+@derive(Copy)
+priv struct Mode { m: f32, k: f32, rate: f32, damp: f32, rise: f32, turn: f32 }
+priv const MODES: [Mode; 8] = [
+    Mode { m: 1.0, k: 1.8412, rate: 22.2, damp: 0.30, rise: 0.0260, turn: 1.45 }
+    Mode { m: 0.0, k: 3.8317, rate: 33.0, damp: 0.42, rise: 0.0180, turn: 0.0 }
+    Mode { m: 2.0, k: 3.0542, rate: 29.2, damp: 0.36, rise: 0.0170, turn: 0.70 }
+    Mode { m: 3.0, k: 4.2012, rate: 34.8, damp: 0.42, rise: 0.0120, turn: 0.35 }
+    Mode { m: 1.0, k: 5.3314, rate: 40.1, damp: 0.44, rise: 0.0120, turn: 1.90 }
+    Mode { m: 0.0, k: 7.0156, rate: 48.1, damp: 0.50, rise: 0.0095, turn: 0.0 }
+    Mode { m: 2.0, k: 6.7061, rate: 46.7, damp: 0.48, rise: 0.0095, turn: 1.10 }
+    Mode { m: 1.0, k: 8.5363, rate: 56.0, damp: 0.58, rise: 0.0065, turn: 0.60 }
+]
+
+// Bessel's integral. The midpoint rule is exact to f32 long before 32 points at these arguments.
+priv fn bessel(m: f32, x: f32) -> f32 {
+    let sum = 0.0f32
+    for i in 0..32 {
+        let a = (i.to_f32() + 0.5) * std.f32.PI / 32.0
+        sum += cos(m * a - x * sin(a))
+    }
+    sum / 32.0
+}
+
+priv const TOP_ROWS: u64 = 34
+priv const DRINK_SEGS: u64 = 112
+/// Frames from the drop to the end of the shot, plus the still one.
+priv const SWELL_FRAMES: u64 = 449
+
+@derive(Copy)
+priv struct Swell { lift: f32, dx: f32, dz: f32 }
+
+/// The liquid at rest, reaching a little way into the glass so no air is trapped between them.
+priv fn still_drink() -> bloodshot.Mesh3D {
+    let path: Vec<bloodshot.Profile3D> = [
+        p(0.0, 0.116 - LAP), p(0.13, 0.118 - LAP), p(0.236, 0.127 - LAP), p(0.289, 0.140), p(0.317, 0.167)
+        p(0.334, 0.203), p(0.345, 0.27), p(0.357, 0.38), p(0.368, 0.50), p(0.3745, 0.56)
+    ]
+    // The surface climbs the wall by a little over a millimetre.
+    for i in 0..TOP_ROWS {
+        let u = i.to_f32() / (TOP_ROWS - 1).to_f32()
+        let r = (WALL + LAP) * (1.0 - std.f32.pow(u, 1.35))
+        let gap = std.f32.max(0.0, WALL - r)
+        path.push(p(r, LEVEL + 0.0135 * exp(-gap / 0.0135)))
+    }
+    bloodshot.Mesh3D.lathe(path, DRINK_SEGS)
+}
+
+/// Height and slope that each mode gives each vertex at full swing.
+priv fn swells(rest: bloodshot.Mesh3D) -> Vec<Swell> {
+    let out: Vec<Swell> = []
+    for i in 0..rest.positions.len() {
+        let q = rest.positions[i]
+        let r = std.f32.sqrt(q.x * q.x + q.z * q.z)
+        let a = std.f32.atan2(q.z, q.x)
+        // Below the waterline the wall holds the liquid still.
+        let free = if q.y > LEVEL - 0.01 { 1.0f32 } else { 0.0f32 }
+        for j in 0..8u64 {
+            let w = MODES[j]
+            let x = w.k * std.f32.min(r, WALL) / WALL
+            let turn = w.m * a - w.turn
+            let below = bessel(w.m - 1.0, x)
+            let above = bessel(w.m + 1.0, x)
+            let along = 0.5 * (below - above) * w.k / WALL * cos(turn)
+            // m J_m(x) / x stays finite on the axis.
+            let across = if w.m == 0.0 { 0.0f32 } else { -0.5 * (below + above) * w.k / WALL * sin(turn) }
+            let rise = free * w.rise
+            out.push(Swell {
+                lift: rise * bessel(w.m, x) * cos(turn)
+                dx: rise * (along * cos(a) - across * sin(a)), dz: rise * (along * sin(a) + across * cos(a))
+            })
+        }
+    }
+    out
+}
+
+/// One mesh for each frame of the ripple, and the still one first.
+priv fn pour(mut g: bloodshot.Geometry3D) -> Vec<bloodshot.MeshId> {
+    let rest = still_drink()
+    let field = swells(rest)
+    let out: Vec<bloodshot.MeshId> = [g.add(rest.clone())]
+    for n in 1..SWELL_FRAMES {
+        let t = n.to_f32() / 60.0
+        let swing: [f32; 8] = [0.0; 8]
+        for j in 0..8u64 { swing[j] = exp(-MODES[j].damp * t) * sin(MODES[j].rate * t) }
+        let m = rest.clone()
+        for i in 0..m.positions.len() {
+            let lift = 0.0f32
+            let dx = 0.0f32
+            let dz = 0.0f32
+            for j in 0..8u64 {
+                let w = field[i * 8 + j]
+                lift += w.lift * swing[j]
+                dx += w.dx * swing[j]
+                dz += w.dz * swing[j]
+            }
+            let q = m.positions[i]
+            let k = m.normals[i]
+            m.positions[i] = v(q.x, q.y + lift, q.z)
+            m.normals[i] = v(k.x - dx, k.y, k.z - dz).unit()
+        }
+        out.push(g.add(move m))
+    }
+    out
+}
+
+/// Which of those meshes a moment shows.
+priv fn swell_at(t_ns: u64) -> u64 {
+    if t_ns <= bloodshot.ms(CONTACT_MS) { return 0 }
+    let n = ((t_ns - bloodshot.ms(CONTACT_MS)).to_f64() * 60.0 / 1_000_000_000.0 + 0.5).to_u64()
+    std.num.min<u64>(n, SWELL_FRAMES - 1)
+}
+
+// ── The ice ────────────────────────────────────────────────────────────────────────────────────
+/// A cube that has been out of the tray for a while: soft corners, dished and rippled faces.
+priv fn ice(seed: u32) -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D.icosphere(1.0, 5u32)
+    let noise = bloodshot.Noise { seed }
+    for point in mut m.positions {
+        let d = point
+        let x = d.x * d.x
+        let y = d.y * d.y
+        let z = d.z * d.z
+        let x4 = x * x * x * x
+        let y4 = y * y * y * y
+        let z4 = z * z * z * z
+        let q = d.mul(std.f32.pow(x4 + y4 + z4, -0.125))
+        let broad = noise.perlin3(1.25 * q.x, 1.25 * q.y, 1.25 * q.z).value
+        let fine = noise.perlin3(3.1 * q.x + 7.0, 3.1 * q.y + 3.0, 3.1 * q.z + 5.0).value
+        // Each face melts hollow in the middle.
+        let dish = 0.045 * (1.0 - std.f32.min(1.0, q.length() - 1.0))
+        point = q.mul(1.0 + 0.060 * broad + 0.014 * fine - dish)
+    }
+    bloodshot.mesh_recompute_normals(mut m)
+    m
+}
+
+/// Air caught as the cube froze: a cloudy heart, with short streaks pointing out of it.
+/// All the bubbles of one cube are one mesh, in the cube's own frame.
+priv fn air(seed: u32) -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    let ball = bloodshot.Mesh3D.icosphere(1.0, 2u32)
+    let dice = bloodshot.Noise { seed }
+    for i in 0..56u32 {
+        let a = std.f32.TAU * dice.hash1(5u32 * i)
+        let c = 2.0 * dice.hash1(5u32 * i + 1u32) - 1.0
+        let d = v(std.f32.sqrt(1.0 - c * c) * cos(a), c, std.f32.sqrt(1.0 - c * c) * sin(a))
+        let far = 0.10 + 0.56 * std.f32.pow(dice.hash1(5u32 * i + 2u32), 1.3)
+        let size = 0.006 + 0.020 * std.f32.pow(dice.hash1(5u32 * i + 3u32), 3.0)
+        let long = size * (1.0 + 4.5 * far * dice.hash1(5u32 * i + 4u32))
+        m.push_mesh(ball, bloodshot.Transform3D.align_y(d.mul(far), d).scaled(size, long, size))
+    }
+    m
+}
+
+/// Where a damped spring stands at `t`, on its way from 0 to 1.
+priv fn settle(t: f32, rate: f32, damp: f32) -> f32 {
+    if t <= 0.0 { return 0.0 }
+    1.0 - exp(-damp * t) * (cos(rate * t) + damp / rate * sin(rate * t))
+}
+/// A knock at time zero that rings and dies.
+priv fn ring(t: f32, rate: f32, damp: f32) -> f32 {
+    if t <= 0.0 { return 0.0 }
+    exp(-damp * t) * sin(rate * t)
+}
+priv fn mix(a: f32, b: f32, u: f32) -> f32 { a + (b - a) * u }
+
+// The cube lands and the glass rolls around the edge of its foot, like a coin coming to rest:
+// ever lower, ever quicker. This is what shakes the light on the stone. The ripples can't: sun
+// that enters through the surface is too steep to leave by the wall, and ends up under the glass.
+priv const ROCK_MS: u64 = 5000
+priv const ROCK_TILT: f32 = 0.0098
+priv const ROCK_RATE: f32 = 15.0
+priv const ROCK_TURN: f32 = 0.016
+priv const FOOT: f32 = 0.31
+
+/// Where the glass stands, with everything in it.
+priv fn stand(t: f32) -> bloodshot.Transform3D {
+    let after = t - at_ms(CONTACT_MS)
+    let span = at_ms(ROCK_MS)
+    let left = ui.clamp01(1.0 - after / span)
+    if after <= 0.0 || left <= 0.0 { return bloodshot.Transform3D.at(v(0.0, GLASS_Y, 0.0)) }
+    let start = 1.0 - exp(-after / 0.035)
+    let tilt = ROCK_TILT * start * std.f32.pow(left, 0.6)
+    let round = 1.2 + ROCK_RATE * span / 0.7 * (1.0 - std.f32.pow(left, 0.7))
+    bloodshot.Transform3D.at(v(0.0, GLASS_Y + FOOT * sin(tilt), 0.0))
+        .rotated_about(v(cos(round), 0.0, sin(round)), tilt).yaw(ROCK_TURN * start * left * sin(19.5 * after))
+}
+
+@derive(Copy)
+priv struct Pose { x: f32, y: f32, z: f32, yaw: f32, pitch: f32, lean: f32 }
+priv fn Pose.place(q: Pose, glass: bloodshot.Transform3D, half: f32) -> bloodshot.Transform3D {
+    glass.compose(bloodshot.Transform3D.at(v(q.x, q.y, q.z)).yaw(q.yaw).pitch(q.pitch)
+        .rotated_about(v(0.0, 0.0, 1.0), q.lean).scaled(half, half, half))
+}
+
+/// The cube on top creeps, lets go, drops into the gap in front and taps the wall.
+priv fn loose(t: f32) -> Pose {
+    let creep = ui.clamp01((t - at_ms(SLIP_MS) + 0.9) / 0.9)
+    let fall = ui.clamp01((t - at_ms(SLIP_MS)) / (at_ms(CONTACT_MS) - at_ms(SLIP_MS)))
+    let u = fall * fall
+    let after = t - at_ms(CONTACT_MS)
+    let c = creep * creep * 0.05
+    Pose {
+        x: mix(0.015, 0.035, u) + 0.010 * settle(after, 9.0, 2.2)
+        y: mix(0.725 - 0.10 * c, 0.555, u) - 0.050 * ring(after, 13.0, 2.2) - 0.012 * ring(after, 8.6, 0.55)
+        z: mix(0.03 + 0.25 * c, 0.200, u) - 0.022 * settle(after, 11.0, 2.4)
+        yaw: 0.42 + 0.30 * u + 0.16 * ring(after, 7.0, 1.3)
+        pitch: 0.16 + 1.2 * c + 0.52 * u - 0.44 * settle(after, 10.5, 2.3)
+        lean: 0.10 - 0.16 * u + 0.12 * ring(after, 9.0, 1.6) + 0.045 * ring(after, 5.8, 0.42)
+    }
+}
+priv fn left(t: f32) -> Pose {
+    let after = t - at_ms(CONTACT_MS) + 0.09
+    let s = settle(after, 10.0, 2.1)
+    Pose {
+        x: -0.165 - 0.022 * s, y: 0.525 + 0.018 * s - 0.030 * ring(after, 12.0, 2.4), z: -0.055 - 0.032 * s
+        yaw: 0.30 + 0.16 * s, pitch: -0.10 + 0.13 * s, lean: 0.12 - 0.20 * s + 0.07 * ring(after, 9.5, 1.6) + 0.050 * ring(after, 6.7, 0.45)
+    }
+}
+priv fn right(t: f32) -> Pose {
+    let after = t - at_ms(CONTACT_MS) + 0.05
+    let s = settle(after, 9.2, 2.0)
+    Pose {
+        x: 0.155 + 0.020 * s, y: 0.505 + 0.032 * s - 0.026 * ring(after, 11.0, 2.2), z: -0.085 - 0.022 * s
+        yaw: -0.34 - 0.12 * s, pitch: 0.07 - 0.15 * s, lean: -0.13 + 0.19 * s - 0.06 * ring(after, 10.0, 1.6) - 0.045 * ring(after, 6.1, 0.42)
+    }
+}
+
+// ── Controls ───────────────────────────────────────────────────────────────────────────────────
+@derive(Copy)
+priv struct Settings { sun: f32, stain: f32, fill: f32, spp: u32, photons: u32, passes: u32 }
+
+priv const DEFAULT_SUN: f64 = 19.0
+priv const DEFAULT_STAIN: f64 = 1.0
+priv const DEFAULT_FILL: f64 = 1.0
+priv const DEFAULT_SPP: f64 = 64.0
+priv const DEFAULT_PHOTONS: f64 = 8.0
+priv const DEFAULT_PASSES: f64 = 3.0
+
+priv fn controls(mut params: bloodshot.FilmParams) -> Settings fails { bloodshot.Error } {
+    let sun = params.float(bloodshot.FloatParam {
+        name: "sun", domain: .Look, initial: DEFAULT_SUN, min: 0.0, max: 60.0, help: "Sunlight on the glass"
+    })?
+    let stain = params.float(bloodshot.FloatParam {
+        name: "stain", domain: .Look, initial: DEFAULT_STAIN, min: 0.0, max: 4.0, help: "Strength of the drink's colour"
+    })?
+    let fill = params.float(bloodshot.FloatParam {
+        name: "fill", domain: .Look, initial: DEFAULT_FILL, min: 0.0, max: 8.0, help: "Light from the room"
+    })?
+    let spp = params.float(bloodshot.FloatParam {
+        name: "spp", domain: .Look, initial: DEFAULT_SPP, min: 1.0, max: 4096.0, help: "Paths per pixel"
+    })?
+    let photons = params.float(bloodshot.FloatParam {
+        name: "photons", domain: .Look, initial: DEFAULT_PHOTONS, min: 0.0, max: 8.0, help: "Millions of photons per frame"
+    })?
+    let passes = params.float(bloodshot.FloatParam {
+        name: "passes", domain: .Look, initial: DEFAULT_PASSES, min: 0.0, max: 6.0, help: "Denoiser passes"
+    })?
+    Settings {
+        sun: sun.to_f32(), stain: stain.to_f32(), fill: fill.to_f32()
+        spp: spp.to_u32(), photons: (photons * 1_000_000.0).to_u32(), passes: passes.to_u32()
+    }
+}
+
+// ── The window ─────────────────────────────────────────────────────────────────────────────────
+// The sun is two lamps in one place. The inner one covers only the glass and carries the photons,
+// so none are spent on bare table. The outer one covers the rest. Their masks add up to one window.
+priv const SUN_FROM: bloodshot.V3 = bloodshot.V3 { x: -6.4, y: 5.75, z: -5.2 }
+priv const SUN_AT: bloodshot.V3 = bloodshot.V3 { x: 0.0, y: 0.50, z: 0.0 }
+priv const SUN_OUTER_DEG: f32 = 17.0
+
+/// How far `x` is inside a slot of half-width `half`, over a soft edge.
+priv fn slot(x: f32, half: f32, soft: f32) -> f32 {
+    let u = ui.clamp01((half - std.f32.abs(x)) / soft)
+    u * u * (3.0 - 2.0 * u)
+}
+
+priv fn window(mut g: bloodshot.Geometry3D, inner: bool) -> bloodshot.Map3D fails { bloodshot.Error } {
+    let size = 768u32
+    let mask = bloodshot.Field2D.zeros(size, size)
+    let reach = std.f32.tan(SUN_OUTER_DEG * std.f32.PI / 180.0)
+    for row in 0..size {
+        for col in 0..size {
+            let x = ((col.to_f32() + 0.5) / size.to_f32() * 2.0 - 1.0) * reach
+            let y = (1.0 - (row.to_f32() + 0.5) / size.to_f32() * 2.0) * reach
+            let frame = slot(x - 0.02, 0.200, 0.006) * slot(y - 0.01, 0.160, 0.006)
+            let bars = (1.0 - slot(x - 0.092, 0.0085, 0.004)) * (1.0 - slot(y - 0.100, 0.0075, 0.004))
+            let glass = slot(x, 0.053, 0.004) * slot(y + 0.002, 0.079, 0.004)
+            mask.set(col, row, frame * bars * (if inner { glass } else { 1.0 - glass }))
+        }
+    }
+    mask.upload_linear(mut g)?.clamp()
+}
+
+// ── The shot ───────────────────────────────────────────────────────────────────────────────────
+pub struct Bar {
+    priv settings: Settings
+    priv glass: bloodshot.MeshId
+    priv coaster: bloodshot.MeshId
+    priv cubes: [bloodshot.MeshId; 3]
+    priv bubbles: [bloodshot.MeshId; 3]
+    priv sash: bloodshot.Map3D
+    priv inner: bloodshot.Map3D
+    priv table: bloodshot.MeshId
+    priv stone: bloodshot.Material3D
+    priv room: bloodshot.MeshId
+    priv card: bloodshot.MeshId
+    priv drink: Vec<bloodshot.MeshId>
+}
+
+/// Close on the ice, then up and away until the light on the table fills the frame.
+priv fn camera(t: f32) -> bloodshot.Camera3D {
+    let u = bloodshot.ease_at(bloodshot.Ease.Bezier { x1: 0.42, y1: 0.0, x2: 0.16, y2: 1.0 },
+                           ui.clamp01((t - at_ms(PULL_MS)) / at_ms(PULL_SPAN_MS)))
+    // A slow drift that never stops carries both halves.
+    let d = t / at_ms(LENGTH_MS)
+    let eye = v(mix(-0.62, -1.15, u) + 0.34 * d, mix(1.72, 3.50, u) + 0.05 * d, mix(3.05, 6.95, u) - 0.12 * d)
+    let aim = v(mix(0.0, 0.47, u), mix(0.715, 0.36, u), mix(0.05, 0.38, u))
+    let forward = aim.sub(eye).unit()
+    let near = v(mix(0.02, 0.10, u), mix(0.72, 0.45, u), mix(0.24, 0.38, u))
+    bloodshot.Camera3D.photograph(eye, aim, near.sub(eye).dot(forward), 0.24, 0.85, mix(11.0, 9.0, u))
+}
+
+priv fn expose(bar: Bar, mut s: bloodshot.Scene3D, t: f32, shutter: f32, t_ns: u64) {
+    let q = bar.settings
+    s.begin_shutter(camera(t), camera(t + shutter), bloodshot.Trace3D {
+        spp: q.spp, bounces: 14u32, photons: q.photons
+        denoise_passes: q.passes, coverage_filter: 0.62
+        environment: v(0.022, 0.025, 0.032).mul(q.fill), exposure: 1.0, firefly_limit: 4.0
+        adaptive_error: 0.02, min_spp: 48u32
+    })
+    s.instance(bar.table, bloodshot.Transform3D {}, bar.stone.clone())
+    s.instance(bar.room, bloodshot.Transform3D.at(v(0.0, -7.5, 0.0)), bloodshot.Material3D {
+        albedo: v(0.16, 0.13, 0.11), roughness: 0.8
+    })
+    s.instance(bar.coaster, bloodshot.Transform3D.at(v(0.0, 0.0015, 0.0)), bloodshot.Material3D {
+        albedo: v(1.0, 1.0, 1.0), ior: 1.51, transmission_roughness: 0.34, sigma_a: v(0.22, 0.14, 0.16), transparent_shadows: true
+    })
+    // The rocking moves the glass about a pixel a frame, too little to blur.
+    let up = stand(t + 0.5 * shutter)
+    s.instance(bar.glass, up, bloodshot.Material3D {
+        albedo: v(1.0, 1.0, 1.0), ior: 1.52, sigma_a: v(0.05, 0.02, 0.03)
+    })
+    s.instance(bar.drink[swell_at(t_ns)], up, bloodshot.Material3D {
+        albedo: v(1.0, 1.0, 1.0), ior: 1.345, sigma_a: v(0.30, 5.4, 6.0).mul(q.stain)
+    })
+    let halves: [f32; 3] = [0.128, 0.134, 0.131]
+    for i in 0..3u64 {
+        let open = if i == 0 { loose(t) } else if i == 1 { left(t) } else { right(t) }
+        let close = if i == 0 { loose(t + shutter) } else if i == 1 { left(t + shutter) } else { right(t + shutter) }
+        let clear = bloodshot.Material3D {
+            albedo: v(1.0, 1.0, 1.0), ior: 1.31, sigma_a: v(0.06, 0.025, 0.02)
+        }
+        // Only blur a cube while it moves far enough to see.
+        let speed = v(close.x - open.x, close.y - open.y, close.z - open.z).length()
+        let gas = bloodshot.Material3D { albedo: v(1.0, 1.0, 1.0), ior: 1.0003 }
+        if speed > 0.0012 {
+            s.moving_instance_trs(bar.cubes[i], open.place(up, halves[i]), close.place(up, halves[i]), clear)
+            s.moving_instance_trs(bar.bubbles[i], open.place(up, halves[i]), close.place(up, halves[i]), gas)
+        } else {
+            s.instance(bar.cubes[i], open.place(up, halves[i]), clear)
+            s.instance(bar.bubbles[i], open.place(up, halves[i]), gas)
+        }
+    }
+    // Late sun through a small window behind and to the left.
+    let sun = bloodshot.Spot3D {
+        center: SUN_FROM, aim: SUN_AT, width: 0.13, height: 0.13, inner_deg: 16.4, outer_deg: SUN_OUTER_DEG
+    }.irradiance_at_aim(v(1.0, 0.84, 0.62).mul(q.sun))
+    s.project(bar.card, bloodshot.Spot3D { gobo: bar.inner, door_x: 0.062, door_y: 0.090, caustics: true, ..sun })
+    s.project(bar.card, bloodshot.Spot3D { gobo: bar.sash, ..sun })
+    // The room: a cool window to the right, a warm strip on the left edge of the glass, and a
+    // glow on the far end of the bar.
+    let target = v(0.0, 0.5, 0.0)
+    let pole = v(0.0, 1.0, 0.0)
+    s.area_light(bar.card, v(4.8, 1.15, 1.7), target, pole, 0.7, 1.5, v(17.0, 21.0, 27.0).mul(q.fill))
+    s.area_light(bar.card, v(-3.6, 1.25, 1.5), target, pole, 0.13, 1.7, v(24.0, 17.0, 10.5).mul(q.fill))
+    s.project(bar.card, bloodshot.Spot3D {
+        center: v(4.5, 8.0, -6.0), aim: v(1.4, 0.8, -13.8), width: 0.4, height: 0.4, inner_deg: 2.0, outer_deg: 34.0
+    }.irradiance_at_aim(v(1.0, 0.47, 0.18).mul(3.0 * q.fill)))
+}
+
+impl bloodshot.Painter for Bar {
+    fn draw(r: Bar, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+        v.stack("bar", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut _v =>
+            let t = bloodshot.secs(sample.t_ns)
+            let shutter = stage.shutter_s
+            expose(r, mut stage.scene3d, t, shutter, sample.t_ns)
+            stage.set_cinema_grade(bloodshot.gpu.CinemaGrade {
+                log_contrast: 1.22, agx_ocio: true, bloom_threshold: 1.6, bloom_intensity: 0.05
+                bloom_radius_px: 22.0, star_intensity: 0.0, vignette: 0.18
+            })
+        }
+    }
+}
+
+// ── The sound ──────────────────────────────────────────────────────────────────────────────────
+/// Three taps of ice on glass, each softer than the last. The rest is silence.
+priv fn clink() -> audio.Buffer {
+    let track = audio.sfx.Track.new(bloodshot.ms(LENGTH_MS), 48000u32)
+    track.strike(bloodshot.ms(CONTACT_MS), .Glass, 2380.0, 720.0, 0.95, 0.06, 0.60)
+    track.strike(bloodshot.ms(CONTACT_MS + 4), .Wood, 640.0, 60.0, 0.55, 0.06, 0.20)
+    track.strike(bloodshot.ms(CONTACT_MS + 118), .Glass, 2790.0, 520.0, 0.85, -0.16, 0.26)
+    track.strike(bloodshot.ms(CONTACT_MS + 304), .Glass, 2520.0, 460.0, 0.75, 0.14, 0.12)
+    track.master_clean(-21.5, -2.5)
+}
+
+priv fn film(settings: Settings, path: str) -> bloodshot.Scene<Bar>
+    needs { std.sys.Fs, std.tasks.Tasks } fails { bloodshot.Error } {
+    let g = bloodshot.Geometry3D {}
+    let glass = g.add(tumbler())
+    let coaster = g.add(coaster())
+    let cubes = [g.add(ice(3u32)), g.add(ice(11u32)), g.add(ice(29u32))]
+    let bubbles = [g.add(air(5u32)), g.add(air(17u32)), g.add(air(31u32))]
+    let table = g.add(counter())
+    let slab = bloodshot.mineral_tile(.Limestone, bloodshot.MineralSpec {
+        px: 2048u32, size_m: .Some(0.45), tint: v(0.70, 0.60, 0.50), age: 0.08, seed: 9u32
+    })
+    // The table carries its own UVs. World-space ones would leave the GPU tracer.
+    let stone = bloodshot.Material3D { triplanar_scale: 0.0, base_ior: 1.46, ..slab.material(mut g)? }
+    let room = g.add(bloodshot.Mesh3D.cyclorama(60.0, 14.0, -14.0, 5.0, 24.0))
+    let card = g.add(bloodshot.Mesh3D.panel())
+    let drink = pour(mut g)
+    let sash = window(mut g, false)?
+    let inner = window(mut g, true)?
+    let seq = bloodshot.Seq.new()
+    let _ = seq.beat("Still")
+    seq.seek(bloodshot.ms(SLIP_MS))
+    let _ = seq.beat("Slip")
+    seq.seek(bloodshot.ms(CONTACT_MS))
+    let _ = seq.beat("Clink")
+    seq.seek(bloodshot.ms(PULL_MS + PULL_SPAN_MS))
+    let _ = seq.beat("Light")
+    seq.seek(bloodshot.ms(LENGTH_MS))
+    bloodshot.write_wav_i16(path, clink())?
+    bloodshot.Scene<Bar> {
+        title: "Aperitivo", duration_ns: bloodshot.ms(LENGTH_MS), geometry: move g
+        rig: Bar { settings, glass, coaster, cubes, bubbles, sash, inner, table, stone: move stone, room, card, drink: move drink }
+        spec: bloodshot.CanvasSpec.hd1080p60(), tl: seq.compile_timeline()?
+        audio: [bloodshot.AudioClip.single(path)]
+    }
+}
+
+/// Run Aperitivo with explicit film CLI arguments, writing its synthesized WAV to a temp file.
+pub fn run(args: Vec<str>) -> u8 needs {
+    std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio, std.sys.Clock,
+    ui.WindowHost, bloodshot.Host, bloodshot.TextHost, std.tasks.Tasks
+} {
+    let params = try { bloodshot.FilmParams.parse(args)? } catch { u => return cli.report(u) }
+    try {
+        params.apply_cli_overrides()?
+        let settings = controls(mut params)?
+        match params.finish()? {
+            .Some(opts) => {
+                let (pid, nonce) = std.sys.Fs.temp_seed("aperitivo")
+                let wav = std.path.join_in(std.path.host_flavor(), std.sys.temp_dir(), "bloodshot-aperitivo-${pid}-${nonce}.wav")
+                defer { std.sys.Fs.remove(wav) ?? () }
+                bloodshot.run_scene_cli(film(settings, wav)?, opts)
+            }
+            .None => 0u8
+        }
+    } catch {
+        e => { std.sys.Stdio.eprintln("Aperitivo: ${e.detail}"); 1u8 }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost, std.tasks.PoolTasks } {
+        run(std.os.args())
+    }
+}
