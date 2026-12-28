@@ -85,7 +85,7 @@ static inline __attribute__((always_inline)) V path(
       pt_lg_add(lg,0u,sum-before);
       if (eye && !depth) eye->volume+=sum-before;
     }
-    if (!simple && !inside && haze(c)) weight*=pt_air(c,r.o,r.d,h.t,hash32(n.seed+n.sample*53+key));
+    if (!simple && !inside && haze(c)) weight*=pt_air_world(w,r.o,r.d,h.t,hash32(n.seed+n.sample*53+key));
     bool first_surf=depth==sheer_skip;
     bool hazy=w->fog0.x>0.f && first_surf;
     if (w->panes || w->mists) {
@@ -105,6 +105,7 @@ static inline __attribute__((always_inline)) V path(
     }
     if (eye && first_surf && mask==Primary) eye->transmittance=weight;
     if (!found(h)) {
+      if (w->fog0.x>0.f && w->fog3.x>0.f) pt_fog_miss(w,r,hazy,terminal,fog_path,inside!=NULL,mask==Primary,sheer_z,fog_dist,&weight,&sum,&fog_op,eye,lg);
       V esc=weight*(terminal ? pt_escaped_direct(w,r.d,pdf,lg,weight)
                              : pt_escaped(w,r.d,pdf,first_surf ? bg : NULL,lg,weight));
       sum+=esc;
@@ -617,7 +618,7 @@ const char *pt_render(Scene *s,unsigned w,unsigned h,const float *backdrop,float
   if (error) goto done;
   bool need_denoise=c[BS_CAM_DENOISE_PASSES]!=0;
   bool filter_here=need_denoise && !c[BS_CAM_HISTORY_COUNT];
-  bool need_guide=filter_here || (aov.mask&PtAovGuides)!=0;
+  bool need_guide=filter_here || s->reveal.mode!=0u || (aov.mask&PtAovGuides)!=0;
   bool need_media=(aov.mask&PtAovMedia)!=0;
   bool need_matte=(aov.mask&PtAovMatte)!=0;
   bool need_groups=(aov.mask&PtAovLightGroups)!=0;
@@ -668,6 +669,7 @@ const char *pt_render(Scene *s,unsigned w,unsigned h,const float *backdrop,float
   if ((error=pt_photons(&e))) goto done;
   if ((error=pt_shafts(&e))) goto done;
   if ((aov.mask&(PtAovMedia|PtAovMatte|PtAovLightGroups)) && (error=pt_aov_write(&aov,PtAovMedia|PtAovMatte|PtAovLightGroups,&e,tick))) goto done;
+  if (s->reveal.mode) pt_reveal_apply(&e,&s->reveal);
   for (size_t j=0;j<n;j++) {
     V4 v=e.output[j];
     if (!finite3(v.xyz) || !isfinite(v.w)) { error="non-finite Scene3D sample"; goto done; }

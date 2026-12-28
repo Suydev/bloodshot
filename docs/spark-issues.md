@@ -30,14 +30,14 @@ Tested on a DGX Spark (Ubuntu 24.04.5, NVIDIA GB10, driver 580.196.07) with wgpu
 | 6 | Bad shutter and hair input | Fails on both | Fixed in #378 | Fixed | Not tested |
 | 7a | Glass inside glass | Fails on both | Fixed in #362 (CPU) and #378 (GPU), except in `transparent_shadows`, which still fails on both | Fixed | Not tested |
 | 7b | Frosted glass renders clear | Fails on the GPU | Fixed in #378 | Fixed | Not tested |
-| 8 | 16-bit PNGs load too bright | Same code, not run | Fails on both | Fixed | Not tested |
+| 8 | 16-bit PNGs load too bright | Same code, not run | Fails on both. Stills fixed in #441, but not textures in a model | Fixed | Not tested |
 | 9 | Denoiser leaves a line where a surface runs out of focus | Same code, not run | Fails on both | Fixed | Not tested, but probably fails |
 
 "Both" means the GPU (wgpu) and the CPU (`BLOODSHOT_TRACE=cpu`) tracer.
 
 Upstream's #378 and #385 credit #365 to #371, although we had withdrawn them. #378's author says its fixes
-bring Linux in line with macOS. Where upstream has a fix, this fork now uses it. **Left to report: 8, 9, and
-the rest of 5 and 7a.**
+bring Linux in line with macOS. Where upstream has a fix, this fork now uses it. **Left to report: 9, and
+the rest of 5, 7a and 8.** All four still fail on upstream `3fd32d5` (28 December 2026).
 
 **No row has been tested on a Mac.** From reading the source, the Mac should be fine: its path tracer is
 separate code (`src/mac/`) that has a step for each case. The exceptions are the light leak in 2, which
@@ -82,7 +82,7 @@ bash ../mac-test.sh 2>&1 | tee ../mac-fork.log
 ./scripts/bloodshot pictures 2>&1 | tee ../mac-pictures.log
 ```
 
-On the Spark, the fork runs 71 tests here and all pass. The count can differ on
+On the Spark, the fork runs 72 tests here and all pass. The count can differ on
 upstream. Copy the results into the macOS column above.
 
 ## The bugs
@@ -205,6 +205,9 @@ Bloodshot writes 16-bit PNGs with sRGB values and no colour tag. On Linux, libpn
 that for linear light and brightens it. Mid-grey, 128, loads as 186. This affects stills, `bloodshot qa`
 on 16-bit frames, and 16-bit textures embedded in a model. In upstream's test, `qa` counts 4 flashes a
 second in frames that were just limited to 2.
+
+Upstream's #441 fixed stills, and the fork uses its code for those. Textures embedded in a model are still
+fixed only here, in `maps.c`.
 
 ### 9. A line where a surface runs out of focus
 

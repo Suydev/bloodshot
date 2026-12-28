@@ -6,11 +6,11 @@ namespace bloodshot
 
 @inline
 priv fn solid_frame_from(c: XpbdCollider) -> AvbdSolidFrame {
-    let rot = quatd_from_rigid(c.rot)
+    let rot = quatd_from_rigid(c.rotation)
     let fd = std.f64.max(c.friction.to_f64(), 0.0)
     let fs = std.f64.max(c.static_friction.to_f64(), fd)
     AvbdSolidFrame {
-        shape: c.shape, pos: f64vec_from_v3(c.pos), rot,
+        shape: c.shape, pos: f64vec_from_v3(c.position), rot,
         lin_vel: f64vec_from_v3(c.linear_vel), ang_vel: f64vec_from_v3(c.angular_vel),
         fd, fs, axis_aligned: quatd_is_identity(rot),
     }
@@ -246,9 +246,10 @@ priv fn AvbdWorld.collect_tri_box(
     let hx = std.num.max<f32>(half.x, 1.0e-6)
     let hy = std.num.max<f32>(half.y, 1.0e-6)
     let hz = std.num.max<f32>(half.z, 1.0e-6)
-    if (la.y >= hy && lb.y >= hy && lc.y >= hy) || (la.y <= -hy && lb.y <= -hy && lc.y <= -hy) { return }
-    if (la.x >= hx && lb.x >= hx && lc.x >= hx) || (la.x <= -hx && lb.x <= -hx && lc.x <= -hx) { return }
-    if (la.z >= hz && lb.z >= hz && lc.z >= hz) || (la.z <= -hz && lb.z <= -hz && lc.z <= -hz) { return }
+    let (px, py, pz) = (hx + pad, hy + pad, hz + pad)
+    if (la.y >= py && lb.y >= py && lc.y >= py) || (la.y <= -py && lb.y <= -py && lc.y <= -py) { return }
+    if (la.x >= px && lb.x >= px && lc.x >= px) || (la.x <= -px && lb.x <= -px && lc.x <= -px) { return }
+    if (la.z >= pz && lb.z >= pz && lc.z >= pz) || (la.z <= -pz && lb.z <= -pz && lc.z <= -pz) { return }
 
     let shape = XpbdShape.Box { half }
     let ext_p = v3(hx + pad, hy + pad, hz + pad)
@@ -298,7 +299,7 @@ priv fn AvbdWorld.collect_tri_solid_for(
         let (dc, _) = solid_frame_sdf(sc.frames[ci_u], w.pos[ic])
         let min_vd = std.f64.min(da, std.f64.min(db, dc))
         match shape {
-            .Sphere { .. } => {
+            .Sphere => {
                 let (ba, bb, bc) = closest_bary_origin_f64(lad, lbd, lcd)
                 w.try_push_tri_contact(mut sc, ci, tri_solid_key(ci, ti, 0u32), t, ba, bb, bc, min_vd, margin, inv_h2)
             }
@@ -317,7 +318,7 @@ priv fn AvbdWorld.collect_tri_solid_for(
             .Box { half } => {
                 w.collect_tri_box(mut sc, ci, ti, t, la, lb, lc, half, pad, min_vd, margin, inv_h2)
             }
-            .Plane { .. } => {}
+            .Plane => {}
         }
     }
 }
@@ -474,7 +475,7 @@ priv fn eval_tri_contact_bary(
     f: AvbdSolidFrame, tc: AvbdTriContact,
     pa: space3d.Vec3, pb: space3d.Vec3, pc: space3d.Vec3,
 ) -> (f64, f64, f64) {
-    if f.shape is .Sphere { .. } {
+    if f.shape is .Sphere {
         closest_bary_origin_f64(pa.sub(f.pos), pb.sub(f.pos), pc.sub(f.pos))
     } else {
         (tc.ba, tc.bb, tc.bc)

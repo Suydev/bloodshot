@@ -61,18 +61,18 @@ If you set `WGPU_HOME` yourself, you get that library instead, with or without t
 
 ### Render speed
 
-| `copper_relay`, 1920x1080, 150 frames, NVENC | Upstream | This fork |
+| `copper_relay`, 1920x1080, 150 frames, NVENC | Upstream `3fd32d5` | This fork |
 |---|---|---|
-| Render | 7.5 fps | 33 fps |
-| Render with `--frame-hashes` | 6.4 fps | 29.6 fps |
+| Render | 39 fps | 39 fps |
+| Render with `--frame-hashes` | 21 fps | 34 fps |
 
-- **Film grade.** The Linux `CinemaGrade` pass ran on one CPU core. It now runs on all of
-  them ([optics.h](../src/linux/optics.h)).
 - **Frame hashes.** SHA-256 now uses the Arm instructions, which takes a 1080p frame from
   23 ms to 4 ms ([receipt.c](../src/linux/receipt.c)).
+- **Film grade.** The Linux `CinemaGrade` pass used to run on one CPU core, which held upstream to
+  7.5 fps. Upstream's #458 now runs it on all of them, and the fork uses that version.
 
-The output doesn't change: all 150 frame hashes match upstream's, and the old and new grade
-agree byte for byte on 3,000 random images and settings.
+The output doesn't change: all 150 frame hashes match upstream's. #458 changed the hashes of graded films
+slightly, so they don't match ones from before it.
 
 ### Path tracing
 
@@ -133,8 +133,8 @@ Upstream has since fixed most of them, and the fork now uses its code for these:
 
 These are still fixed only here:
 
-- **16-bit PNGs without a colour tag**, which is how Bloodshot writes them, loaded too bright, both as
-  stills and as textures embedded in a model. Mid-grey, 128, came back as 186.
+- **16-bit PNGs without a colour tag**, which is how Bloodshot writes them, loaded too bright as textures
+  embedded in a model. Mid-grey, 128, came back as 186. Upstream's #441 fixed the same bug for stills.
 - **The denoiser left a line across flat surfaces** where they ran out of focus: grain on one side,
   smooth on the other. It now blends the two.
 - **A refused stamp says why.** Before, it failed without a message.
@@ -180,14 +180,15 @@ typeface.
 
 ## Known limits
 
-- **`./scripts/bloodshot check` doesn't pass.** It stops at the test step with 2,593 of 2,595
+- **`./scripts/bloodshot check` doesn't pass.** It stops at the test step with 2,666 of 2,668
   tests passing. Every other step passes. The 2 failures also fail on the upstream version this
   fork started from:
   - **Random-walk skin** isn't built for Linux, so no light comes through thin, backlit parts.
   - **Glossy reflections in temporal shots** come out slightly softer than on the Mac. The Linux
     denoiser is tuned differently, and misses that test's limit by 6%.
 - **Some scenes use the slower CPU tracer.** It takes over by itself for alpha cutouts
-  (`alpha_map`), `holdout` and light-group exports, which upstream hasn't built for the GPU on Linux.
+  (`alpha_map`), `holdout`, light-group exports, `PassReveal3D`, and the newer layered `Fog` and `Air3D`
+  settings, which upstream hasn't built for the GPU on Linux.
 - **`split_glass` only works on thin glass.** On solid glass it has no effect, so reflections stay noisier. Use
   more samples.
 - **Meshes that change shape are limited.** `DynamicMesh3D` and `Patch3D` take at most 256 vertices
@@ -212,7 +213,7 @@ typeface.
   share a single copy of FFmpeg and wgpu-native.
   After pulling a change to `scripts/patches/`, run `./scripts/linux-arm64-setup.sh --force`
   there. An older copy still works, but may lack ray tracing.
-- **Newer upstream changes.** This fork includes upstream up to `7f54693` (27 December 2026).
+- **Newer upstream changes.** This fork includes upstream up to `3fd32d5` (28 December 2026).
   For later ones, merge `dev` from `https://github.com/anomalyco/bloodshot`, then rerun
   `setup`.
 - **Your own FFmpeg.** Set `BLOODSHOT_FFMPEG_ROOT` to a prefix with `include/`, `lib/` and `bin/`.

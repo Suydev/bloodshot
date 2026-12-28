@@ -17,7 +17,7 @@ priv const AVBD_SELF_VV: u32 = 0u32
 priv const AVBD_SELF_VT: u32 = 1u32
 priv const AVBD_SELF_EE: u32 = 2u32
 
-/// Long-lived configuration for `AvbdWorld` (56 bytes, `Copy`).
+/// Long-lived configuration for `AvbdWorld` (64 bytes, `Copy`).
 @derive(Copy)
 pub struct AvbdConfig {
     /// Body acceleration (m/s^2).
@@ -28,6 +28,12 @@ pub struct AvbdConfig {
     pub iterations: u32 = 8
     /// Linear velocity damping rate (1/s).
     pub damping: f32 = 0.02
+    /// Additional non-rigid velocity damping (1/s). Independent of linear
+    /// damping; zero leaves dissipation to the fabric, contacts and air.
+    pub deform_damping: f32 = 0.0
+    /// Fraction of the material's 2HB moment used for dry sliding friction.
+    /// The remainder acts through elastic stick-slip hinges. Range: [0, 1].
+    pub bend_friction_share: f32 = 0.0
     /// Ambient air density for aerodynamic lift and drag (kg/m^3; `0` disables).
     pub air_density: f32 = 1.225
     /// Dual-variable warm-start decay factor in `[0, 1]`.
@@ -50,6 +56,10 @@ pub struct AvbdConfig {
 pub enum AvbdClothShape {
     /// Rectangular sheet with alternating checkerboard diagonals and `[0, 1]^2` UVs.
     Grid { spec: ClothGridSpec }
+    /// Rectangular sheet with staggered rows and six neighbors in the interior.
+    /// For equilateral interior triangles use rows ≈ depth / (0.866 * width / cols).
+    /// Odd rows have one extra vertex to keep the boundary straight.
+    Isotropic { spec: ClothGridSpec }
     /// Arbitrary indexed triangle mesh in world space with initial linear velocity.
     Mesh { mesh: Mesh3D, vel: V3 }
 }
@@ -337,8 +347,9 @@ priv fn empty_solid_dual() -> AvbdSolidDual {
     AvbdSolidDual { k_n: AVBD_K_MIN, lam_n: 0.0, k_t: AVBD_K_MIN, lam_t: f64vec_zero() }
 }
 
-/// Persistent sorted ALM dual entry for one triangle-solid contact (56 bytes, `Copy`).
-/// Key layout: `(collider_idx << 36) | (tri_idx << 4) | sub_slot`.
+/// Persistent sorted ALM dual entry for one triangle-solid or OGC self-contact (56 bytes, `Copy`).
+/// Triangle-solid key: `(collider_idx << 36) | (tri_idx << 4) | sub_slot`.
+/// Self-contact key: `(kind << 60) | (a << 30) | b`.
 @derive(Copy)
 priv struct AvbdTriSolidEntry {
     priv key: u64
@@ -410,6 +421,7 @@ priv struct AvbdScratch {
     priv cheb_prev: Vec<space3d.Vec3> = []
     priv cheb_cur: Vec<space3d.Vec3> = []
     priv tri_prev: Vec<AvbdTriPrev> = []
+    priv bend_work: Vec<f64> = []
     priv bend_prev: Vec<f64> = []
     priv aero_c: Vec<f64> = []
     priv aero_lift: Vec<space3d.Vec3> = []
@@ -422,11 +434,17 @@ priv struct AvbdScratch {
     priv tri_contact_duals: Vec<AvbdSolidDual> = []
     priv step_start: Vec<space3d.Vec3> = []
     priv body_touched: Vec<bool> = []
+    priv body_quiet: Vec<bool> = []
+    priv body_snap: Vec<bool> = []
+    priv body_start_speed2: Vec<f64> = []
+    priv body_accel_s: Vec<f64> = []
     priv tc_offsets: Vec<u32> = []
     priv tc_cursor: Vec<u32> = []
     priv tc_items: Vec<AvbdInc> = []
     priv self_contacts: Vec<AvbdSelfContact> = []
+    priv self_contact_keys: Vec<u64> = []
     priv self_normals: Vec<space3d.Vec3> = []
+    priv self_k_t: Vec<f64> = []
     priv self_lam_t: Vec<space3d.Vec3> = []
     priv sc_offsets: Vec<u32> = []
     priv sc_cursor: Vec<u32> = []
@@ -464,6 +482,7 @@ pub struct AvbdWorld {
     priv colliders: Vec<XpbdCollider>
     priv solid_duals: Vec<AvbdSolidDual>
     priv tri_solid_duals: Vec<AvbdTriSolidEntry>
+    priv self_duals: Vec<AvbdTriSolidEntry>
     priv topo_dirty: bool
     priv vtri_offsets: Vec<u32>
     priv vtri_items: Vec<AvbdInc>

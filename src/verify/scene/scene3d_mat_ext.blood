@@ -296,8 +296,11 @@ priv const SKIP_LIGHT_GROUP: u32 = 32u32
 priv const SKIP_CRYO: u32 = 64u32
 priv const SKIP_PLUME_EXCLUDE: u32 = 128u32
 priv const SKIP_PLUME_EXT: u32 = 256u32
-priv const SKIP_DRAW_METAL_ONLY: u32 = SKIP_LENS | SKIP_LIGHT_GROUP | SKIP_CRYO | SKIP_PLUME_EXCLUDE | SKIP_PLUME_EXT
-priv const SKIP_ALL_METAL_ONLY: u32 = 511u32
+priv const SKIP_LINEAR_FILTER: u32 = 512u32
+priv const SKIP_PASS_REVEAL: u32 = 1024u32
+priv const SKIP_FOG_AIR_EXT: u32 = 2048u32
+priv const SKIP_DRAW_METAL_ONLY: u32 = SKIP_LENS | SKIP_LIGHT_GROUP | SKIP_CRYO | SKIP_PLUME_EXCLUDE | SKIP_PLUME_EXT | SKIP_FOG_AIR_EXT
+priv const SKIP_ALL_METAL_ONLY: u32 = 4095u32
 
 @budget(max_heap_allocs: 0)
 priv fn scene3d_metal_only_bits(scene: Scene3D) -> u32 {
@@ -325,8 +328,19 @@ priv fn scene3d_metal_only_bits(scene: Scene3D) -> u32 {
     // `Scene3D.begin` omits `DRAW_KIND_LENS` on `target_os() != 1u8` and sets `lens_skipped`;
     // require a live camera header so a cleared 2D frame stays quiet, and still inspect packed records.
     let n = scene.params.len()
-    if scene.lens_skipped && n >= CAM_WORDS {
-        bits = bits | SKIP_LENS
+    if n >= CAM_WORDS {
+        if scene.lens_skipped {
+            bits = bits | SKIP_LENS
+        }
+        // A positive half-integer HDRI source encodes `Environment3D.linear_filter`
+        // (see `Environment3D.camera_source` and `src/linux/trace/gpu/packet.c`).
+        let env_src = scene.params[CAM_ENV_SOURCE]
+        if env_src > 0.0 && std.f32.is_finite(env_src) && env_src != std.f32.floor(env_src) {
+            bits = bits | SKIP_LINEAR_FILTER
+        }
+        if pass_reveal_active(scene.pass_reveal) {
+            bits = bits | SKIP_PASS_REVEAL
+        }
     }
     if n >= CAM_WORDS && (n - CAM_WORDS) % INST_WORDS == 0 {
         let draws = (n - CAM_WORDS) / INST_WORDS
@@ -335,6 +349,17 @@ priv fn scene3d_metal_only_bits(scene: Scene3D) -> u32 {
             let kind = scene.params[base + INST_KIND]
             if kind == DRAW_KIND_LENS { bits = bits | SKIP_LENS }
             if kind == DRAW_KIND_CRYO { bits = bits | SKIP_CRYO }
+            if kind == DRAW_KIND_FOG && (
+                scene.params[base + FOG_SKY_DISTANCE_M] > 0.0 ||
+                scene.params[base + FOG_SKY_BLEND] > 0.0 ||
+                scene.params[base + FOG_VARIATION] > 0.0 ||
+                scene.params[base + FOG_AIR_LOBE_WEIGHT] > 0.0 ||
+                scene.params[base + FOG_AIR_HEIGHT_FALLOFF] > 0.0 ||
+                scene.params[base + FOG_AIR_LOOP_HZ] > 0.0 ||
+                scene.params[base + FOG_AIR_FIREFLY] > 0.0
+            ) {
+                bits = bits | SKIP_FOG_AIR_EXT
+            }
             if kind == DRAW_KIND_PLUME {
                 let tag = scene.params[base + PLUME_RESOLUTION]
                 if tag == PLUME_EXCLUDE_BOX {
@@ -391,6 +416,15 @@ priv fn scene3d_skipped_warnings(bits: u32, os: u8) -> Vec<str> {
     }
     if (bits & SKIP_PLUME_EXT) != 0u32 {
         out.push("$platform: Scene3D plume extended solver/render/curl/droplet/settling/expansion/flame_temp_k fields require the Metal backend on macOS (rejected by non-macOS tracers)")
+    }
+    if (bits & SKIP_LINEAR_FILTER) != 0u32 {
+        out.push("$platform: Environment3D.linear_filter is supported on the CPU tracer and skipped on wgpu/WGSL (GPU support requires MetalRT on macOS)")
+    }
+    if (bits & SKIP_PASS_REVEAL) != 0u32 {
+        out.push("$platform: PassReveal3D is supported on the CPU tracer and skipped on wgpu/WGSL (GPU support requires MetalRT on macOS)")
+    }
+    if (bits & SKIP_FOG_AIR_EXT) != 0u32 {
+        out.push("$platform: extended Fog (sky_distance_m, sky_blend, variation) and Air3D (lobe_weight, height_falloff, loop_hz, firefly_limit) fields are supported on the CPU tracer and skipped on wgpu/WGSL (GPU support requires MetalRT on macOS)")
     }
     out
 }

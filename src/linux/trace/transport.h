@@ -194,4 +194,5 @@ V pt_direct(const World *w,const Surface *s,const Lobes *l,float time,Net n,unsi
 const char *pt_photons(Exposure *exp);
 void pt_filter(const Exposure *exp,V4 *temp);
 bool pt_filter_gpu(const Exposure *exp,V4 *temp);
+void pt_reveal_apply(const Exposure *exp,const PtReveal *rev);
 #pragma GCC visibility pop

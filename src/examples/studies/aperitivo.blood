@@ -296,31 +296,24 @@ priv fn right(t: f32) -> Pose {
 @derive(Copy)
 priv struct Settings { sun: f32, stain: f32, fill: f32, spp: u32, photons: u32, passes: u32 }
 
-priv const DEFAULT_SUN: f64 = 19.0
-priv const DEFAULT_STAIN: f64 = 1.0
-priv const DEFAULT_FILL: f64 = 1.0
-priv const DEFAULT_SPP: f64 = 64.0
-priv const DEFAULT_PHOTONS: f64 = 8.0
-priv const DEFAULT_PASSES: f64 = 3.0
-
 priv fn controls(mut params: bloodshot.FilmParams) -> Settings fails { bloodshot.Error } {
     let sun = params.float(bloodshot.FloatParam {
-        name: "sun", domain: .Look, initial: DEFAULT_SUN, min: 0.0, max: 60.0, help: "Sunlight on the glass"
+        name: "sun", domain: .Look, initial: 19.0, min: 0.0, max: 60.0, help: "Sunlight on the glass"
     })?
     let stain = params.float(bloodshot.FloatParam {
-        name: "stain", domain: .Look, initial: DEFAULT_STAIN, min: 0.0, max: 4.0, help: "Strength of the drink's colour"
+        name: "stain", domain: .Look, initial: 1.0, min: 0.0, max: 4.0, help: "Strength of the drink's colour"
     })?
     let fill = params.float(bloodshot.FloatParam {
-        name: "fill", domain: .Look, initial: DEFAULT_FILL, min: 0.0, max: 8.0, help: "Light from the room"
+        name: "fill", domain: .Look, initial: 1.0, min: 0.0, max: 8.0, help: "Light from the room"
     })?
     let spp = params.float(bloodshot.FloatParam {
-        name: "spp", domain: .Look, initial: DEFAULT_SPP, min: 1.0, max: 4096.0, help: "Paths per pixel"
+        name: "spp", domain: .Look, initial: 64.0, min: 1.0, max: 4096.0, help: "Paths per pixel"
     })?
     let photons = params.float(bloodshot.FloatParam {
-        name: "photons", domain: .Look, initial: DEFAULT_PHOTONS, min: 0.0, max: 8.0, help: "Millions of photons per frame"
+        name: "photons", domain: .Look, initial: 8.0, min: 0.0, max: 8.0, help: "Millions of photons per frame"
     })?
     let passes = params.float(bloodshot.FloatParam {
-        name: "passes", domain: .Look, initial: DEFAULT_PASSES, min: 0.0, max: 6.0, help: "Denoiser passes"
+        name: "passes", domain: .Look, initial: 3.0, min: 0.0, max: 6.0, help: "Denoiser passes"
     })?
     Settings {
         sun: sun.to_f32(), stain: stain.to_f32(), fill: fill.to_f32()

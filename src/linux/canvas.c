@@ -52,7 +52,7 @@ typedef struct {
   uint32_t group;
   WGPUTexture surface;
   bool drawn, ready, finished, high, grade, deep;
-  float cinema[BS_CINEMA_SLOTS];
+  float cinema[BS_PRINT_SLOTS];
   Negative film;
   uint64_t exr_handle, exr_picture;
   float exr_gain;
@@ -185,7 +185,7 @@ static void draw(void *ctx, void *device, void *encoder, void *target,
   bool print = frame.film.active &&
                (frame.params.flags & BS_CANVAS_RESOLVE_MASK) == BS_CANVAS_RESOLVE_MASK;
   if (print) {
-    const char *error = bs_develop(&frame.film,frame.cinema,frame.params.seed);
+    const char *error = bs_develop_print(&frame.film,frame.cinema,frame.params.seed);
     if (error) { fail(error); return; }
   }
   WGPUQueue q = wgpuDeviceGetQueue(device);
@@ -360,11 +360,11 @@ uint64_t bloodshot_canvas_arm_base(uint64_t host, uint32_t w, uint32_t h,
     return 0;
   if ((tails & BS_CANVAS_TAIL_LENS) && (!lens || nl < 16))
     return fail("Linux lens or invalid stamp list");
-  float cinema[BS_CINEMA_SLOTS] = {0};
+  float cinema[BS_PRINT_SLOTS] = {0};
   cinema[BS_CINEMA_STAR] = BS_CINEMA_STAR_INHERIT;
   bool want_grade = false;
   if (tails & BS_CANVAS_TAIL_GRADE) {
-    const char *gerr = bs_canvas_parse_grade(grade, ng, cinema, &want_grade);
+    const char *gerr = bs_canvas_parse_grade_print(grade, ng, cinema, &want_grade);
     if (gerr) return fail(gerr);
   }
   uint32_t staged_count = count;
@@ -611,8 +611,11 @@ uint64_t bloodshot_pathtrace_linear_reveal(
     const uint32_t *s, uint64_t ns, const uint32_t *maps, uint64_t nm,
     const float *p, uint64_t np, const float *reveal, uint64_t nr,
     uint32_t w, uint32_t h, float *out, uint64_t len) {
-  if (nr != 0u && (!reveal || nr != 20u)) return fail("Scene3D pass reveal expects 0 or 20 floats");
-  return bloodshot_pathtrace_control(v,nv,i,ni,s,ns,maps,nm,p,np,w,h,0,out,len);
+  const char *re = pt_reveal_pending(reveal, nr);
+  if (re) return fail(re);
+  uint64_t ok = bloodshot_pathtrace_control(v,nv,i,ni,s,ns,maps,nm,p,np,w,h,0,out,len);
+  pt_reveal_clear_pending();
+  return ok;
 }
 uint64_t bloodshot_pathtrace_linear_spheres(
     const float *v, uint64_t nv, const uint32_t *i, uint64_t ni,

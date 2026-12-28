@@ -217,7 +217,7 @@ test "bloodshot.crop: CPU region scissor clamps overflowing rects, handles odd p
 }
 
 test "bloodshot.crop: render_crop PNG matches full-frame still for 1x/2x scale and upscale and resets region" {
-    if std.os.target_os() != 1u8 { return }
+    if std.os.target_os() != 1u8 { provide { std.sys.SystemEnv, std.sys.SystemProcess } { if ensure_cpu_trace_child("crop render_crop")? { return } } }
     provide { std.sys.SystemFs, ui.WindowHost, Host } {
         let (pid, nonce) = std.sys.Fs.temp_seed("bm-crop-3d")
         let root = "target/bm-crop-3d-${pid}-${nonce}"
@@ -231,7 +231,7 @@ test "bloodshot.crop: render_crop PNG matches full-frame still for 1x/2x scale a
             let p_crop1 = "$root/crop1.png"
             let p_crop2 = "$root/crop2.png"
             let p_after = "$root/after.png"
-            let roi = CropSpec { x: 40, y: 28, w: 32, h: 24, t_ns: 0 }
+            let roi = CropSpec { x: 40, y: 28, width: 32, height: 24, t_ns: 0 }
 
             render_still(sc, sc.spec, 0u64, p_full.clone())?
             render_crop(sc, sc.spec, roi, 1, p_crop1.clone(), blur)?
