@@ -43,7 +43,7 @@ fn path(lens0:Lens,p:vec2u,n:Net,time:f32,count:u32)->Sample {
     var mask=1u;
     var start=0.;
     var inside=none;
-    var media:Media;
+    var media=MediumStack();
     var lambda=0.;
     var caustic=false;
     var receiver=false;
@@ -213,9 +213,8 @@ fn path(lens0:Lens,p:vec2u,n:Net,time:f32,count:u32)->Sample {
         var frame=lens0.axes;
         if(depth>0u) {frame=basis(r.d);}
         var s=surface(hit,r,time,width,frame,depth==0u && mask==1u,depth<2u);
-        if(hasNested && m.medium.w>1. && m.media.w==0. && hidden(&media,hit.id,s.front)) {
-            leave(&media,hit.id);
-            inside=topmost(&media);
+        if(hasNested && m.medium.w>1. && m.media.w==0. && !s.front && media.n>0u && mediumTop(&media)!=hit.id) {
+            inside=mediumStep(&media,hit.id,false);
             if(pdf>0.) {walked+=hit.t;}
             if(crossed<16u) {crossed++;maxDepth++;}
             r=Ray(offset(s.point,-s.geometric),r.d);
@@ -255,7 +254,7 @@ fn path(lens0:Lens,p:vec2u,n:Net,time:f32,count:u32)->Sample {
         var residual=draw(n,key+11u);
         let clear=select(0.,m.lamp.w,hasGlass && m.medium.w>1.);
         var bound=inside!=none;
-        if(hasNested) {bound=clear>=1. || (bound && !s.front) || holds(&media,hit.id);}
+        if(hasNested) {bound=clear>=1. || (bound && !s.front) || mediumHas(&media,hit.id);}
         let glass=hasGlass && m.medium.w>1. && (bound || residual<clear);
         if(depth==0u) {
             sample.normalZ=vec4f(s.axes[2],sample.normalZ.w);
@@ -290,105 +289,94 @@ fn path(lens0:Lens,p:vec2u,n:Net,time:f32,count:u32)->Sample {
                 ior+=m.optic.z*(1./sq(lambda)-1./sq(.5876));
             }
             var eta=select(ior,1./ior,s.front || thin);
-            if(hasNested && !thin) {eta=relative(&media,hit.id,ior,s.front,lambda);}
+            if(hasNested && !thin) {eta=mediumEta(&media,hit.id,ior,s.front,lambda);}
             let even=hasNested && abs(eta-1.)<1.e-4;
-            if(hasFrost && !thin && m.finish.w==0. && m.lamp.y>0.) {
-                let f=frosted(hit.id,s,r.d,eta,m.lamp.y,depth,
-                              vec3f(draw(n,key+8u),draw(n,key+9u),draw(n,key+7u)));
-                if(f.way==Lost) {break;}
-                weight*=f.gain;
-                if(f.way==Bent) {
-                    if(spectral) {
-                        var hero=vec3f(0);
-                        hero[band]=3.;
-                        weight*=hero;
+            let trRough=select(0.,m.lamp.y,!thin && m.finish.w==0.);
+            var d=r.d;
+            var transmit=false;
+            var tir=false;
+            if(hasFrost && trRough>0.) {
+                let rd=roughDielectric(hit.id,s,r.d,eta,trRough,depth,
+                                       draw(n,key+8u),draw(n,key+9u),draw(n,key+7u));
+                if(!rd.ok) {break;}
+                weight*=rd.scale;
+                if(!(peak(weight)>0.)) {break;}
+                d=rd.dir;transmit=rd.transmit;tir=rd.tir;
+                if(transmit) {spread*=eta;}
+                let trAlpha=max(1.e-4,trRough*trRough);
+                spread=max(spread,trAlpha);
+                if(fg>0.) {minAlpha=filterGlossyAlpha(minAlpha,trAlpha,fg);}
+            } else {
+                let mu=-dot(s.axes[2],r.d);
+                let ci=saturate(select(mu,abs(mu),thin));
+                let ct=sqrt(saturate(1.-eta*eta*(1.-ci*ci)));
+                let bare=dielectric(ci,eta,ct);
+                var rho=vec3f(bare);
+                if(ct>0. && m.film.x>0.) {rho=reflectance(hit.id,select(ct,ci,s.front || thin));}
+                var tran=1.-rho;
+                var chance=(rho.x+rho.y+rho.z)/3.;
+                if(even && chance<=1.e-6) {chance=0.;}
+                tir=!(ct>0.);
+                var look=!tir;
+                if(thin) {
+                    // Both faces and every internal return in one event. Photons own
+                    // the mirrored lamps that a receiver sees.
+                    let R=rho*saturate(m.surface.z);
+                    let T=exp(-m.medium.xyz*(m.media.w/max(ct,.1)));
+                    let denom=max(1.-R*R*(T*T),vec3f(1.e-6));
+                    rho=R+(1.-R)*(1.-R)*R*(T*T)/denom;
+                    tran=(1.-R)*(1.-R)*T/denom;
+                    chance=select(0.,clamp(peak(rho)/max(peak(rho)+peak(tran),1.e-6),.05,.95),peak(rho)>1.e-7);
+                    look=chance>0. && !(receiver && cam.reuse.z>0.);
+                }
+                d=reflect(r.d,s.axes[2]);
+                if(look && inside==none && depth+1u<maxDepth && depth<4u) {
+                    let q=offset(s.point,s.geometric);
+                    let light=glint(Ray(q,d),time,n,depth,bounce,width,spread);
+                    if(light.w!=0.) {
+                        sample.light+=weight*rho*light.xyz;
+                        chance=0.;
                     }
-                    if(s.front) {enter(&media,hit.id);} else {leave(&media,hit.id);}
-                    inside=topmost(&media);
-                    spread*=eta;caustic=true;
-                    if(even && crossed<16u) {crossed++;maxDepth++;}
-                } else {
-                    if(spectral) {lambda=0.;}
-                    if(f.way==Mirrored) {receiver=false;}
-                    mask=bounce;
-                    lastGloss=vec3f(1);
                 }
-                let alpha=max(1.e-4,m.lamp.y*m.lamp.y);
-                spread=max(spread,alpha);
-                if(fg>0.) {minAlpha=filterGlossyAlpha(minAlpha,alpha,fg);}
-                r=Ray(offset(s.point,select(s.geometric,-s.geometric,f.way==Bent)),f.d);
-                pdf=0.;
-                continue;
-            }
-            let mu=-dot(s.axes[2],r.d);
-            let ci=saturate(select(mu,abs(mu),thin));
-            let ct=sqrt(saturate(1.-eta*eta*(1.-ci*ci)));
-            let bare=dielectric(ci,eta,ct);
-            var rho=vec3f(bare);
-            if(ct>0. && m.film.x>0.) {rho=reflectance(hit.id,select(ct,ci,s.front || thin));}
-            var tran=1.-rho;
-            var chance=(rho.x+rho.y+rho.z)/3.;
-            if(even && chance<=1.e-6) {chance=0.;}
-            var look=ct>0.;
-            if(thin) {
-                // Both faces and every internal return in one event. Photons own
-                // the mirrored lamps that a receiver sees.
-                let R=rho*saturate(m.surface.z);
-                let T=exp(-m.medium.xyz*(m.media.w/max(ct,.1)));
-                let denom=max(1.-R*R*(T*T),vec3f(1.e-6));
-                rho=R+(1.-R)*(1.-R)*R*(T*T)/denom;
-                tran=(1.-R)*(1.-R)*T/denom;
-                chance=select(0.,clamp(peak(rho)/max(peak(rho)+peak(tran),1.e-6),.05,.95),peak(rho)>1.e-7);
-                look=chance>0. && !(receiver && cam.reuse.z>0.);
-            }
-            var d=reflect(r.d,s.axes[2]);
-            if(look && inside==none && depth+1u<maxDepth && depth<4u) {
-                let q=offset(s.point,s.geometric);
-                let light=glint(Ray(q,d),time,n,depth,bounce,width,spread);
-                if(light.w!=0.) {
-                    sample.light+=weight*rho*light.xyz;
-                    chance=0.;
+                transmit=(!tir || thin) && draw(n,key+7u)>=chance;
+                if(thin) {
+                    if(transmit) {
+                        weight*=tran/(1.-chance);
+                        // If shadow rays see through this wall too, keep the last pdf so
+                        // both estimates share the light. Otherwise this path carries it.
+                        let seen=(u32(m.offset.w)&512u)!=0u || (m.optic.z==0. && clearShadows());
+                        if(!seen) {caustic=caustic || receiver;}
+                        if(seen && pdf>0.) {walked+=hit.t;} else {pdf=0.;}
+                        // A wall has no inside, so passing one is not a bounce.
+                        if(crossed<16u) {crossed++;maxDepth++;}
+                        r=Ray(offset(s.point,-s.geometric),r.d);
+                    } else {
+                        weight*=rho/chance;
+                        if(cam.reuse.z>0.) {caustic=caustic || receiver;} else {receiver=false;}
+                        mask=bounce;
+                        lastGloss=vec3f(1);
+                        pdf=0.;
+                        r=Ray(offset(s.point,s.geometric),d);
+                    }
+                    continue;
                 }
-            }
-            let transmit=(ct>0. || thin) && draw(n,key+7u)>=chance;
-            if(thin) {
                 if(transmit) {
                     weight*=tran/(1.-chance);
-                    // If shadow rays see through this wall too, keep the last pdf so
-                    // both estimates share the light. Otherwise this path carries it.
-                    let seen=(u32(m.offset.w)&512u)!=0u || (m.optic.z==0. && clearShadows());
-                    if(!seen) {caustic=caustic || receiver;}
-                    if(seen && pdf>0.) {walked+=hit.t;} else {pdf=0.;}
-                    // A wall has no inside, so passing one is not a bounce.
-                    if(crossed<16u) {crossed++;maxDepth++;}
-                    r=Ray(offset(s.point,-s.geometric),r.d);
-                } else {
+                    d=unit(eta*r.d+(eta*ci-ct)*s.axes[2]);
+                    spread*=eta;
+                } else if(!tir) {
                     weight*=rho/chance;
-                    if(cam.reuse.z>0.) {caustic=caustic || receiver;} else {receiver=false;}
-                    mask=bounce;
-                    lastGloss=vec3f(1);
-                    pdf=0.;
-                    r=Ray(offset(s.point,s.geometric),d);
                 }
-                continue;
             }
             if(transmit) {
-                weight*=tran/(1.-chance);
-                d=unit(eta*r.d+(eta*ci-ct)*s.axes[2]);
-                if(spectral) {
-                    var hero=vec3f(0);
-                    hero[band]=3.;
-                    weight*=hero;
-                }
-                if(hasNested) {
-                    if(s.front) {enter(&media,hit.id);} else {leave(&media,hit.id);}
-                    inside=topmost(&media);
-                    if(even && crossed<16u) {crossed++;maxDepth++;}
-                } else {inside=select(none,hit.id,s.front);}
-                spread*=eta;caustic=true;
+                if(spectral) {var hero=vec3f(0);hero[band]=3.;weight*=hero;}
+                if(hasNested) {inside=mediumStep(&media,hit.id,s.front);}
+                else {inside=select(none,hit.id,s.front);}
+                caustic=true;
+                if(even && crossed<16u) {crossed++;maxDepth++;}
             } else {
                 if(spectral) {lambda=0.;}
-                if(ct>0.) {weight*=rho/chance;receiver=false;}
+                if(!tir) {receiver=false;}
                 mask=bounce;
                 lastGloss=vec3f(1);
             }

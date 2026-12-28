@@ -223,22 +223,23 @@ bool pt_material_validate(const Material *m, char *reason, size_t cap) {
   return true;
 }
 
-typedef double V3d __attribute__((ext_vector_type(3)));
-static inline V3d wide(V v) { return __builtin_convertvector(v,V3d); }
-static inline double volume(V3d x,V3d y,V3d z) {
-  V3d c=y.yzx*z.zxy-y.zxy*z.yzx;
-  return x.x*c.x+x.y*c.y+x.z*c.z;
+static double det3_d(const double x[3],const double y[3],const double z[3]) {
+  return x[0]*(y[1]*z[2]-y[2]*z[1])+x[1]*(y[2]*z[0]-y[0]*z[2])+x[2]*(y[0]*z[1]-y[1]*z[0]);
 }
-// det(A + tD) is cubic. Check its extrema as well as the endpoints so an
-// interpolated singularity cannot be hidden between valid key poses. In
-// float the products round to about 1e-9, which hides a double root.
+
+// det(A + tD) is cubic. Evaluate coefficients in double (matching MetalRT) and
+// check its extrema as well as the endpoints so float rounding cannot hide a
+// mid-shutter singularity between valid key poses.
 static bool invertible(Axes a,Axes b) {
-  V3d ax=wide(a.x),ay=wide(a.y),az=wide(a.z),bx=wide(b.x),by=wide(b.y),bz=wide(b.z);
-  V3d dx=bx-ax,dy=by-ay,dz=bz-az;
-  double f=volume(ax,ay,az),end=volume(bx,by,bz);
+  const double ax[3]={a.x.x,a.x.y,a.x.z}, ay[3]={a.y.x,a.y.y,a.y.z}, az[3]={a.z.x,a.z.y,a.z.z};
+  const double bx[3]={b.x.x,b.x.y,b.x.z}, by[3]={b.y.x,b.y.y,b.y.z}, bz[3]={b.z.x,b.z.y,b.z.z};
+  const double dx[3]={bx[0]-ax[0],bx[1]-ax[1],bx[2]-ax[2]};
+  const double dy[3]={by[0]-ay[0],by[1]-ay[1],by[2]-ay[2]};
+  const double dz[3]={bz[0]-az[0],bz[1]-az[1],bz[2]-az[2]};
+  double f=det3_d(ax,ay,az), end=det3_d(bx,by,bz);
   if (!(fabs(f)>1e-12 && fabs(end)>1e-12 && f*end>0 && isfinite(f+end))) return false;
-  double r=volume(dx,dy,dz);
-  double p=volume(dx,ay,az)+volume(ax,dy,az)+volume(ax,ay,dz);
+  double r=det3_d(dx,dy,dz);
+  double p=det3_d(dx,ay,az)+det3_d(ax,dy,az)+det3_d(ax,ay,dz);
   double q=end-f-r-p;
   double roots[2];
   int nroots=0;

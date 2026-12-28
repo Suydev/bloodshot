@@ -63,8 +63,6 @@ static const char kernels[]={
 ,
 #embed "thermal.wgsl.inc"
 ,
-#embed "glass.wgsl.inc"
-,
 #embed "pane.wgsl.inc"
 ,
 #embed "reuse.wgsl.inc"

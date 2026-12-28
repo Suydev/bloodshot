@@ -145,6 +145,9 @@ where noted, they apply to both the GPU and the CPU tracer.
   `dielectric_priority` still works, but moves the scene to the slower CPU tracer.
 - **Frosted glass** (`transmission_roughness`) works on the GPU. Before, it rendered clear.
 
+Upstream has since fixed most of this too, and the fork uses its code where it does. Coloured shadows
+through nested glass (`transparent_shadows`) are still fixed only here.
+
 In a test scene with both, the GPU and CPU pictures differ by 3 parts in a million. Scenes without
 these materials run the same shader as before.
 
@@ -172,7 +175,7 @@ typeface.
 
 ## Known limits
 
-- **`./scripts/bloodshot check` doesn't pass.** It stops at the test step with 2,526 of 2,529
+- **`./scripts/bloodshot check` doesn't pass.** It stops at the test step with 2,536 of 2,539
   tests passing. Every other step passes. The 3 failures also fail on the upstream version this
   fork started from:
   - **Random-walk skin** isn't built for Linux, so no light comes through thin, backlit parts.
@@ -198,7 +201,7 @@ typeface.
   share a single copy of FFmpeg and wgpu-native.
   After pulling a change to `scripts/patches/`, run `./scripts/linux-arm64-setup.sh --force`
   there. An older copy still works, but may lack ray tracing.
-- **Newer upstream changes.** This fork includes upstream up to `f701747` (27 December 2026).
+- **Newer upstream changes.** This fork includes upstream up to `778c7fd` (27 December 2026).
   For later ones, merge `dev` from `https://github.com/anomalyco/bloodshot`, then rerun
   `setup`.
 - **Your own FFmpeg.** Set `BLOODSHOT_FFMPEG_ROOT` to a prefix with `include/`, `lib/` and `bin/`.

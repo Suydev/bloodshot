@@ -20,24 +20,27 @@ upstream at the moment. We filed the first seven on 27 December 2026 as anomalyc
 Tested on a DGX Spark (Ubuntu 24.04.5, NVIDIA GB10, driver 580.196.07) with wgpu-native 29 from
 `setup`, which carries this fork's patches.
 
-| # | Bug | Upstream `3a29196` | Upstream `97de4b1` | This fork | macOS |
+| # | Bug | Upstream `3a29196` | Upstream `778c7fd` | This fork | macOS |
 |---|---|---|---|---|---|
 | 1 | Thin glass too bright, black when stacked, caustics missing or doubled | Fails on both (too bright on the GPU only) | Same | Fixed | Not tested |
 | 2 | Telephoto self-shadowing, and light through a panel's diagonal | Fails on both | Same | Fixed | Not tested |
 | 3 | Old light stays on backlit translucent sheets | Fails on both | Same | Fixed | Not tested |
 | 4 | `candidates` barely reduces noise | Fails on both | Same | Fixed | Not tested |
-| 5 | Four optical stamps don't compile, and a refused stamp gives no reason | Fails | Same | Fixed | Not tested |
-| 6 | Bad shutter and hair input | Fails on both | Same | Fixed | Not tested |
-| 7a | Glass inside glass | Fails on both | Fixed on the CPU and in caustics. Fails on the GPU, and in `transparent_shadows` on both | Fixed | Not tested |
-| 7b | Frosted glass renders clear | Fails on the GPU | Same | Fixed | Not tested |
-| 8 | 16-bit PNGs load too bright | Same code, not run | Same code, not run. Fails on `f701747` | Fixed | Not tested |
+| 5 | Four optical stamps don't compile, and a refused stamp gives no reason | Fails | Stamps fixed in #378. Still gives no reason (same code, not run) | Fixed | Not tested |
+| 6 | Bad shutter and hair input | Fails on both | Fixed in #378 | Fixed | Not tested |
+| 7a | Glass inside glass | Fails on both | Fixed in #362 (CPU) and #378 (GPU), except in `transparent_shadows`, which fails on both | Fixed | Not tested |
+| 7b | Frosted glass renders clear | Fails on the GPU | Fixed in #378 | Fixed | Not tested |
+| 8 | 16-bit PNGs load too bright | Same code, not run | Fails | Fixed | Not tested |
 
-"Both" means the GPU (wgpu) and the CPU (`BLOODSHOT_TRACE=cpu`) tracer. **No row has been tested on a
-Mac.** From reading the source, the Mac should be fine: its path tracer is separate code
-(`src/mac/`) that has a step for each case. The exception is the light leak in 2, which depends on Apple's
-own ray tracing. All but one of our fixes are in `src/linux/`, which Macs don't build. The other is the stamp fix (5), in
-[shader_gfx.blood](../src/shading/stamps/shader_gfx.blood). Macs do build that file, so the fix itself
-needs a Mac test too.
+"Both" means the GPU (wgpu) and the CPU (`BLOODSHOT_TRACE=cpu`) tracer.
+
+Upstream's #378 credits #369, #370 and #371, although we had withdrawn them, and its author says the
+fixes bring Linux in line with macOS. Where upstream has a fix, this fork now uses it. **Left to report:
+1 to 4, 8, and the rest of 5 and 7a.**
+
+**No row has been tested on a Mac.** From reading the source, the Mac should be fine: its path tracer is
+separate code (`src/mac/`) that has a step for each case. The exception is the light leak in 2, which
+depends on Apple's own ray tracing. Our fixes for these bugs are all in `src/linux/`, which Macs don't build.
 
 We also haven't tried another Linux machine. Bugs marked "both" also happen on the CPU tracer, so
 they probably aren't specific to the Spark's GPU.
@@ -152,7 +155,7 @@ sampling. It is 0.50 on the GPU (0.321 against 0.641) and 0.51 on the CPU (0.009
 
 ### 5. Optical stamps don't compile
 
-`gpu_gfx_tests.blood`. Fixed in `1ce3113` and `e19c83d`.
+`gpu_gfx_tests.blood`. Fixed in `1ce3113` and `e19c83d`. The stamps now use upstream's fix from #378.
 
 - `orb`, `comet_trail`, `shockwave` and `anamorphic_flare` fail with
   `shader compile error: orb_pass: <stdin>:226: error: ')' : Expected`, or the same for the others.
@@ -161,7 +164,8 @@ sampling. It is 0.50 on the GPU (0.321 against 0.641) and 0.51 on the CPU (0.009
 
 ### 6. Bad shutter and hair input
 
-`pathtrace_shutter_tests.blood`, `pathtrace_groom_tests.blood`. Fixed in `ec1c1fe` and `32acdf0`.
+`pathtrace_shutter_tests.blood`, `pathtrace_groom_tests.blood`. Fixed in `ec1c1fe` and `32acdf0`, now
+replaced by upstream's fix from #378.
 
 | Input | Expected | Actual |
 |---|---|---|
@@ -183,11 +187,9 @@ sampling. It is 0.50 on the GPU (0.321 against 0.641) and 0.51 on the CPU (0.009
 | Caustic photons through that liquid: green against red | Below 0.10 | 0.82 |
 | `transmission_roughness` 0, 0.08 and 0.25 (GPU only) | Blurrier each time | Identical, all clear |
 
-Upstream's #362 (`d5fbd62`) added nested glass to the CPU tracer, and this fork now uses that version.
-The GPU version, the `transparent_shadows` fix and the pane caustics are still ours.
-
-Upstream's `materials.md` lists frosted glass for the CPU tracer only, so a report should call 7b a
-missing feature that gives no warning.
+Upstream added nested glass to the CPU tracer in #362, and nested and frosted glass to the GPU in #378.
+This fork uses both. The `transparent_shadows` fix is still ours, and so are the switches that keep
+scenes without such glass on the faster shader.
 
 ### 8. 16-bit PNGs load too bright
 

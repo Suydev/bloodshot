@@ -40,7 +40,7 @@ fn clearShadows()->bool {
 fn visibilitySkipped(r:Ray,dist:f32,time:f32,first:f32,skip:u32)->vec4f {
     let end=dist*(1.-1./262144.);
     var start=first;var trans=vec3f(1);var skipped=0.;
-    var media:Media;var entry=first;var transHits=0u;
+    var media=MediumStack();var entry=first;var transHits=0u;
     // A casing or transparent pane may hide a nearer opaque caster.
     let clearShadow=clearShadows();
     let mask=select(2u,nearestShadow,skip!=0u || clearShadow || (hasPane && cam.panes!=0u));
@@ -76,8 +76,9 @@ fn visibilitySkipped(r:Ray,dist:f32,time:f32,first:f32,skip:u32)->vec4f {
                 // against glass reflects far less than liquid against air.
                 let fn_=face(h,time).normal;
                 let front=dot(fn_,r.d)<=0.;
-                let skin=hidden(&media,h.id,front);
-                let eta=relative(&media,h.id,m.medium.w,front,0.);
+                // Leaving a solid that a later one still surrounds changes nothing.
+                let skin=!front && media.n>0u && mediumTop(&media)!=h.id;
+                let eta=mediumEta(&media,h.id,m.medium.w,front,0.);
                 if(!skin && abs(eta-1.)>=1.e-4) {
                     transHits+=1u;
                     if(transHits>8u) {return vec4f(0);}
@@ -85,12 +86,12 @@ fn visibilitySkipped(r:Ray,dist:f32,time:f32,first:f32,skip:u32)->vec4f {
                     let omc=1.-saturate(abs(dot(fn_,r.d)));
                     trans*=1.-min(f0+(1.-f0)*sq(sq(omc))*omc,.92);
                 }
-                var body=topmost(&media);
+                var body=mediumTop(&media);
                 if(body==none && !front) {body=h.id;}
                 if(body!=none) {trans*=exp(-objects[body].medium.xyz*max(0.,h.t-entry));}
-                if(front) {enter(&media,h.id);}
+                if(front) {mediumPush(&media,h.id);}
                 else {
-                    leave(&media,h.id);
+                    mediumRemove(&media,h.id);
                     if(!skin) {
                         trans*=m.lamp.w;
                         if(peak(m.medium.xyz)<=0.) {trans*=m.base.xyz;}
