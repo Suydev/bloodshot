@@ -134,6 +134,8 @@ where noted, they apply to both the GPU and the CPU tracer.
   shutter, and invalid hair maps.
 - **The `orb`, `comet_trail`, `shockwave` and `anamorphic_flare` stamps** never compiled on Linux.
   They do now, and a refused stamp says why.
+- **16-bit PNGs without a colour tag**, which is how Bloodshot writes them, loaded too bright, both as
+  stills and as textures embedded in a model. Mid-grey, 128, came back as 186.
 
 ### Nested and frosted glass
 
@@ -170,13 +172,15 @@ typeface.
 
 ## Known limits
 
-- **`./scripts/bloodshot check` doesn't pass.** It stops at the test step with 2,521 of 2,524
+- **`./scripts/bloodshot check` doesn't pass.** It stops at the test step with 2,526 of 2,529
   tests passing. Every other step passes. The 3 failures also fail on the upstream version this
   fork started from:
   - **Random-walk skin** isn't built for Linux, so no light comes through thin, backlit parts.
   - **`split_glass`** has no effect on glass surfaces, so reflections stay noisier. Use more samples.
   - **Glossy reflections in temporal shots** come out slightly softer than on the Mac. The Linux
     denoiser is tuned differently, and misses that test's limit by 6%.
+- **Some scenes use the slower CPU tracer.** It takes over by itself for alpha cutouts
+  (`alpha_map`), `holdout` and light-group exports, which upstream hasn't built for the GPU on Linux.
 - **Chinese, Japanese and Korean text draws as boxes.** On Linux, `pkg/ui` falls back only to
   DejaVu Sans or Noto Sans, whatever other fonts are installed.
 - **The viewer window is untested.** `./scripts/view` builds, but the test machine had no display.
@@ -194,7 +198,7 @@ typeface.
   share a single copy of FFmpeg and wgpu-native.
   After pulling a change to `scripts/patches/`, run `./scripts/linux-arm64-setup.sh --force`
   there. An older copy still works, but may lack ray tracing.
-- **Newer upstream changes.** This fork includes upstream up to `3a29196` (27 December 2026).
+- **Newer upstream changes.** This fork includes upstream up to `f701747` (27 December 2026).
   For later ones, merge `dev` from `https://github.com/anomalyco/bloodshot`, then rerun
   `setup`.
 - **Your own FFmpeg.** Set `BLOODSHOT_FFMPEG_ROOT` to a prefix with `include/`, `lib/` and `bin/`.

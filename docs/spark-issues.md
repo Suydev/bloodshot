@@ -1,8 +1,8 @@
 # Path tracer bugs found on the DGX Spark
 
 Bugs in upstream Bloodshot that this fork fixes, with the evidence for each. None is reported
-upstream at the moment. We filed all seven on 27 December 2026 as anomalyco/bloodshot #365 to
-#371 and withdrew them the same day. They need a Mac test before we file them again.
+upstream at the moment. We filed the first seven on 27 December 2026 as anomalyco/bloodshot #365 to
+#371 and withdrew them the same day. We found the eighth later. All need a Mac test before we file them.
 
 ## Before filing one upstream
 
@@ -30,6 +30,7 @@ Tested on a DGX Spark (Ubuntu 24.04.5, NVIDIA GB10, driver 580.196.07) with wgpu
 | 6 | Bad shutter and hair input | Fails on both | Same | Fixed | Not tested |
 | 7a | Glass inside glass | Fails on both | Fixed on the CPU and in caustics. Fails on the GPU, and in `transparent_shadows` on both | Fixed | Not tested |
 | 7b | Frosted glass renders clear | Fails on the GPU | Same | Fixed | Not tested |
+| 8 | 16-bit PNGs load too bright | Same code, not run | Same code, not run. Fails on `f701747` | Fixed | Not tested |
 
 "Both" means the GPU (wgpu) and the CPU (`BLOODSHOT_TRACE=cpu`) tracer. **No row has been tested on a
 Mac.** From reading the source, the Mac should be fine: its path tracer is separate code
@@ -52,9 +53,10 @@ T=src/host/tests
 set --
 for f in pathtrace_thin pathtrace_telephoto pathtrace_restir gpu_gfx gpu_mac_hardening \
          pathtrace_shutter pathtrace_groom pathtrace_nested pathtrace_optics \
-         pathtrace_photon pathtrace_rough_glass; do
+         pathtrace_photon pathtrace_rough_glass image_png16; do
   set -- "$@" --only $T/${f}_tests.blood
 done
+set -- "$@" --only src/host/measure/flash_limit_tests.blood
 git log -1 --oneline; sw_vers; sysctl -n machdep.cpu.brand_string
 ./scripts/bloodshot test "$@"
 EOF
@@ -62,9 +64,9 @@ EOF
 git clone https://github.com/bitfrost/bloodshot-spark
 git clone https://github.com/anomalyco/bloodshot bloodshot-upstream
 
-# 1. Unmodified upstream, plus the one test it lacks (bug 2)
+# 1. Unmodified upstream, plus the two tests it lacks (bugs 2 and 8)
 cd bloodshot-upstream
-cp ../bloodshot-spark/src/host/tests/pathtrace_telephoto_tests.blood src/host/tests/
+cp ../bloodshot-spark/src/host/tests/{pathtrace_telephoto,image_png16}_tests.blood src/host/tests/
 ./scripts/bloodshot setup
 bash ../mac-test.sh 2>&1 | tee ../mac-upstream.log
 
@@ -75,7 +77,7 @@ bash ../mac-test.sh 2>&1 | tee ../mac-fork.log
 ./scripts/bloodshot pictures 2>&1 | tee ../mac-pictures.log
 ```
 
-On the Spark, the fork runs 62 tests here and only `split_glass` fails. The count can differ on
+On the Spark, the fork runs 70 tests here and only `split_glass` fails. The count can differ on
 upstream. Copy the results into the macOS column above.
 
 ## The bugs
@@ -181,6 +183,18 @@ sampling. It is 0.50 on the GPU (0.321 against 0.641) and 0.51 on the CPU (0.009
 | Caustic photons through that liquid: green against red | Below 0.10 | 0.82 |
 | `transmission_roughness` 0, 0.08 and 0.25 (GPU only) | Blurrier each time | Identical, all clear |
 
-Upstream's #362 (`d5fbd62`) added its own version of nested glass to the CPU tracer, so that part will
-overlap with ours in the next merge. Upstream's `materials.md` lists frosted glass for the CPU tracer
-only, so a report should call 7b a missing feature that gives no warning.
+Upstream's #362 (`d5fbd62`) added nested glass to the CPU tracer, and this fork now uses that version.
+The GPU version, the `transparent_shadows` fix and the pane caustics are still ours.
+
+Upstream's `materials.md` lists frosted glass for the CPU tracer only, so a report should call 7b a
+missing feature that gives no warning.
+
+### 8. 16-bit PNGs load too bright
+
+`image_png16_tests.blood`, and upstream's own `flash_limit_tests.blood` ("--mode contrast damps").
+Fixed in `c4cd868`.
+
+Bloodshot writes 16-bit PNGs with sRGB values and no colour tag. On Linux, libpng takes a file like
+that for linear light and brightens it. Mid-grey, 128, loads as 186. This affects stills, `bloodshot qa`
+on 16-bit frames, and 16-bit textures embedded in a model. In upstream's test, `qa` counts 4 flashes a
+second in frames that were just limited to 2.
