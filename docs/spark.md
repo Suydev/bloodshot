@@ -149,10 +149,6 @@ these materials run the same shader as before.
 `celadon` renders at the same speed as before these fixes. In four stills, at most 437 of 2 million pixels
 changed, each by 1 of 255 levels, so its frame hashes are different.
 
-Upstream doesn't take code from outside, so the bugs in this section and the one before are reported
-there as issues: [#365](https://github.com/anomalyco/bloodshot/issues/365), [#366](https://github.com/anomalyco/bloodshot/issues/366), [#367](https://github.com/anomalyco/bloodshot/issues/367), [#368](https://github.com/anomalyco/bloodshot/issues/368), [#369](https://github.com/anomalyco/bloodshot/issues/369), [#370](https://github.com/anomalyco/bloodshot/issues/370) and
-[#371](https://github.com/anomalyco/bloodshot/issues/371). When upstream fixes one, compare its version with this fork's in the next merge.
-
 ### Monospace and serif text
 
 On Ubuntu, [fonts-linux.conf](../scripts/fonts-linux.conf) resolved `monospace` and `serif` to
