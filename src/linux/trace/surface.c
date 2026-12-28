@@ -78,8 +78,9 @@ static bool eligible(const World *w,const Object *o) {
 }
 void pt_specialize(World *w) {
   pt_packs(w);
-  // The shortcut treats every caster as solid, so it cannot see a light through glass.
-  w->softboxes=w->light_count && !w->panes && !w->mediums && !w->dome && !w->fire && !haze(w->c) && !pt_clear_shadows(w);
+  bool clear_shadow=w->glass && !w->dispersion && w->c[BS_CAM_DENOISE_PASSES]>0 && w->c[BS_CAM_HISTORY_COUNT]==0 &&
+      w->c[BS_CAM_FIREFLY_LIMIT]>0 && w->c[BS_CAM_PHOTONS]==0 && w->c[BS_CAM_BOUNCES]>=4;
+  w->softboxes=w->light_count && !w->panes && !clear_shadow && !w->mediums && !w->dome && !w->fire && !haze(w->c);
   for (unsigned i=0;i<w->light_count;i++) {
     const Material *m=&w->objects[w->lights[i]].m;
     if (m->finish.w>2 || pt_lamp_ignore(m)) w->softboxes=false;
@@ -188,8 +189,6 @@ static inline float normal_variance(float nlen,float strength,float aa) {
   // The last term is the length lost to 16-bit rounding of a unit normal.
   return 2.f*aa*sq(strength)*hi(0.f,(1.f-nlen)/hi(nlen,.05f)-3.e-5f);
 }
-// Far from the lens, r.o+r.d*t rounds to more than offset() can clear, so the
-// point comes from the triangle in its own frame, posed at this shutter time.
 Surface pt_surface_yarn(const World *w,Hit h,Ray r,float time,float width,Axes frame,bool raster,bool allow_pom,float yarn) {
   (void)yarn;
   if (pt_is_sphere_hit(w,h.id)) return pt_sphere_surface(w,h,r,time,width,frame,raster);
@@ -202,7 +201,8 @@ Surface pt_surface_yarn(const World *w,Hit h,Ray r,float time,float width,Axes f
     Axes ff=front ? t->front : t->back;
     const BsMatExt *fext=(o->ext && (o->ext->sheer || o->ext->fiber_tt)) ? o->ext : NULL;
     V local=t->a+h.u*t->ab+h.v*t->ac;
-    return (Surface){ff,ff,point(o->open,local),local,g,clip(m->base.xyz),m->emit.xyz,m->base.w,m->optic.y,0.f,m->emit.w,0,1.f,width,front,
+    return (Surface){ff,ff,point(o->open,local),local,
+      g,clip(m->base.xyz),m->emit.xyz,m->base.w,m->optic.y,0.f,m->emit.w,0,1.f,width,front,
       front ? t->front.z : t->back.z,{1,0},{0,0},0.f,0.f,0.f,rgb(1.f),m->finish.x,NULL,fext,{0}};
   }
   Face hit=face(w,h,time);
@@ -434,7 +434,11 @@ Surface pt_surface_yarn(const World *w,Hit h,Ray r,float time,float width,Axes f
       else wet_src=read_map(w,m->y.w,false,uv).x;
     } else wet_src=1-smooth(-.15f,.28f,q.w);
     s.water=m->x.w*wet_src;
-    s.base*=1-.35f*s.water;
+    float film=sat(s.water);
+    if (film>0.f) {
+      s.base*=1-.60f*film;
+      s.rough=lerp(s.rough,.39f,film);
+    }
     if (s.water>.45f) {
       float pool=smooth(.45f,.95f,s.water);
       bump*=1.f-pool;

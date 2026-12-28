@@ -20,23 +20,23 @@ upstream at the moment. We filed the first seven on 27 December 2026 as anomalyc
 Tested on a DGX Spark (Ubuntu 24.04.5, NVIDIA GB10, driver 580.196.07) with wgpu-native 29 from
 `setup`, which carries this fork's patches.
 
-| # | Bug | Upstream `3a29196` | Upstream `778c7fd` | This fork | macOS |
+| # | Bug | Upstream `3a29196` | Upstream `4559965` | This fork | macOS |
 |---|---|---|---|---|---|
-| 1 | Thin glass too bright, black when stacked, caustics missing or doubled | Fails on both (too bright on the GPU only) | Same | Fixed | Not tested |
-| 2 | Telephoto self-shadowing, and light through a panel's diagonal | Fails on both | Same | Fixed | Not tested |
-| 3 | Old light stays on backlit translucent sheets | Fails on both | Same | Fixed | Not tested |
-| 4 | `candidates` barely reduces noise | Fails on both | Same | Fixed | Not tested |
+| 1 | Thin glass too bright, black when stacked, caustics missing or doubled | Fails on both (too bright on the GPU only) | Fixed in #385 | Fixed | Not tested |
+| 2 | Telephoto self-shadowing, and light through a panel's diagonal | Fails on both | Fixed in #385 | Fixed | Not tested |
+| 3 | Old light stays on backlit translucent sheets | Fails on both | Fixed in #385 | Fixed | Not tested |
+| 4 | `candidates` barely reduces noise | Fails on both | Fixed in #385 | Fixed | Not tested |
 | 5 | Four optical stamps don't compile, and a refused stamp gives no reason | Fails | Stamps fixed in #378. Still gives no reason (same code, not run) | Fixed | Not tested |
 | 6 | Bad shutter and hair input | Fails on both | Fixed in #378 | Fixed | Not tested |
-| 7a | Glass inside glass | Fails on both | Fixed in #362 (CPU) and #378 (GPU), except in `transparent_shadows`, which fails on both | Fixed | Not tested |
+| 7a | Glass inside glass | Fails on both | Fixed in #362 (CPU) and #378 (GPU), except in `transparent_shadows`, which still fails on both | Fixed | Not tested |
 | 7b | Frosted glass renders clear | Fails on the GPU | Fixed in #378 | Fixed | Not tested |
-| 8 | 16-bit PNGs load too bright | Same code, not run | Fails | Fixed | Not tested |
+| 8 | 16-bit PNGs load too bright | Same code, not run | Fails on both | Fixed | Not tested |
 
 "Both" means the GPU (wgpu) and the CPU (`BLOODSHOT_TRACE=cpu`) tracer.
 
-Upstream's #378 credits #369, #370 and #371, although we had withdrawn them, and its author says the
-fixes bring Linux in line with macOS. Where upstream has a fix, this fork now uses it. **Left to report:
-1 to 4, 8, and the rest of 5 and 7a.**
+Upstream's #378 and #385 credit #365 to #371, although we had withdrawn them. #378's author says its fixes
+bring Linux in line with macOS. Where upstream has a fix, this fork now uses it. **Left to report: 8, and the rest
+of 5 and 7a.**
 
 **No row has been tested on a Mac.** From reading the source, the Mac should be fine: its path tracer is
 separate code (`src/mac/`) that has a step for each case. The exception is the light leak in 2, which
@@ -59,7 +59,7 @@ for f in pathtrace_thin pathtrace_telephoto pathtrace_restir gpu_gfx gpu_mac_har
          pathtrace_photon pathtrace_rough_glass image_png16; do
   set -- "$@" --only $T/${f}_tests.blood
 done
-set -- "$@" --only src/host/measure/flash_limit_tests.blood
+set -- "$@" --only src/host/image/flash_limit_tests.blood
 git log -1 --oneline; sw_vers; sysctl -n machdep.cpu.brand_string
 ./scripts/bloodshot test "$@"
 EOF
@@ -67,9 +67,9 @@ EOF
 git clone https://github.com/bitfrost/bloodshot-spark
 git clone https://github.com/anomalyco/bloodshot bloodshot-upstream
 
-# 1. Unmodified upstream, plus the two tests it lacks (bugs 2 and 8)
+# 1. Unmodified upstream, plus the test it lacks (bug 8)
 cd bloodshot-upstream
-cp ../bloodshot-spark/src/host/tests/{pathtrace_telephoto,image_png16}_tests.blood src/host/tests/
+cp ../bloodshot-spark/src/host/tests/image_png16_tests.blood src/host/tests/
 ./scripts/bloodshot setup
 bash ../mac-test.sh 2>&1 | tee ../mac-upstream.log
 
@@ -80,7 +80,7 @@ bash ../mac-test.sh 2>&1 | tee ../mac-fork.log
 ./scripts/bloodshot pictures 2>&1 | tee ../mac-pictures.log
 ```
 
-On the Spark, the fork runs 70 tests here and only `split_glass` fails. The count can differ on
+On the Spark, the fork runs 70 tests here and all pass. The count can differ on
 upstream. Copy the results into the macOS column above.
 
 ## The bugs
@@ -90,7 +90,8 @@ upstream `3a29196`.
 
 ### 1. Thin glass
 
-`pathtrace_thin_tests.blood`, `pathtrace_photon_tests.blood`. Fixed in `3d1fca9`.
+`pathtrace_thin_tests.blood`, `pathtrace_photon_tests.blood`. Fixed in `3d1fca9`, now
+replaced by upstream's fix from #385.
 
 | Case | Expected | Actual |
 |---|---|---|
@@ -101,16 +102,17 @@ upstream `3a29196`.
 | Caustic photons through a ruby thin-wall pane, red channel | About 0.0125 | 0.0 |
 | Caustic photons with a `Pane3D` or `optical_shell` in the beam | 0.0116 | 0.0234 |
 
-`split_glass` also fails in this file and is **not fixed** in this fork: the option has no effect.
+`split_glass` also failed in this file. Upstream's fix makes it work on thin glass, and the test passes.
 
 ### 2. Telephoto self-shadowing, and light through a panel's diagonal
 
-`pathtrace_telephoto_tests.blood`. Fixed in `738c638` and `0930448`.
+`pathtrace_telephoto_tests.blood`. Fixed in `738c638` and `0930448`, now replaced by
+upstream's fix from #385.
 
 - An evenly lit panel 200 units away should read 0.95 to 1.05 everywhere. Some pixels are 0.0.
 - A black panel in front of a bright background should be black everywhere. Single pixels on its
-  diagonal read 1.5625, which is 1 of 64 samples. Upstream has no test for this one. To run it there,
-  save this as `src/host/tests/leak_tests.blood`:
+  diagonal read 1.5625, which is 1 of 64 samples. Upstream had no test for this one then. To run it on an
+  older version, save this as `src/host/tests/leak_tests.blood`:
 
 ```
 /// An opaque black panel fills the view in front of a bright environment.
@@ -141,14 +143,15 @@ test "bloodshot.gpu: an opaque panel hides a bright environment" {
 ### 3. Old light on backlit translucent sheets
 
 `pathtrace_restir_tests.blood`, "A-SVGF gradient probe rejects a sudden backlit shadow". Fixed in
-`dc69da3`.
+`dc69da3`, now replaced by upstream's fix from #385.
 
 In a temporal shot, a panel covers the lamp behind a translucent sheet. The sheet should turn black
 at once. It keeps a value of 0.0171.
 
 ### 4. `candidates` barely reduces noise
 
-`pathtrace_restir_tests.blood`, "ReSTIR DI M-weighting". Fixed in `e822d40`.
+`pathtrace_restir_tests.blood`, "ReSTIR DI M-weighting". Fixed in `e822d40`, now replaced by
+upstream's fix from #385.
 
 With 16 lamps, 1 sample and 16 candidates, the error should be below 0.42 times that of plain
 sampling. It is 0.50 on the GPU (0.321 against 0.641) and 0.51 on the CPU (0.0097 against 0.0190).

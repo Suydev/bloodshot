@@ -117,25 +117,25 @@ patch adds five. If a scene's ray tracing structures can't be built, Bloodshot p
 
 ### Path tracer and stamp fixes
 
-These were bugs in the Linux code, found through tests that upstream's CI doesn't run there. Except
-where noted, they apply to both the GPU and the CPU tracer.
+We found these bugs in the Linux code through tests that upstream's CI doesn't run there. Except where noted,
+they applied to both the GPU and the CPU tracer.
 
-- **Thin glass** (`thin_thickness`) let some light through twice. A lit floor behind a clear pane was
-  1.66 times too bright on the GPU. Stacked panes no longer use up the bounce limit, and thin film
-  colours now show on panes.
-- **Telephoto shots** had speckled self-shadowing, because hit points were rounded too coarsely.
-- **Panels** could show single bright pixels along their diagonal, where light leaked between the
-  two triangles.
-- **Translucent sheets** lit from behind kept their old light in temporal shots after the lamp was
-  covered.
-- **`candidates`** in `Trace3D` barely reduced noise. In a 16-lamp test at 1 sample, 16 candidates
-  now cut the error 16 times instead of 2.
-- **Bad input** that the Mac refuses is refused here too: instances that go flat partway through the
-  shutter, and invalid hair maps.
+Upstream has since fixed most of them, and the fork now uses its code for these:
+
+- **Thin glass** (`thin_thickness`) let some light through twice, turned black when stacked, and ignored thin
+  film colours.
+- **Telephoto shots** had speckled self-shadowing, and **panels** could leak light along their diagonal.
+- **Translucent sheets** lit from behind kept their old light in temporal shots after the lamp was covered.
+- **`candidates`** in `Trace3D` barely reduced noise.
+- **Bad input** that the Mac refuses was accepted: instances that go flat partway through the shutter, and
+  invalid hair maps.
 - **The `orb`, `comet_trail`, `shockwave` and `anamorphic_flare` stamps** never compiled on Linux.
-  They do now, and a refused stamp says why.
+
+These are still fixed only here:
+
 - **16-bit PNGs without a colour tag**, which is how Bloodshot writes them, loaded too bright, both as
   stills and as textures embedded in a model. Mid-grey, 128, came back as 186.
+- **A refused stamp says why.** Before, it failed without a message.
 
 ### Nested and frosted glass
 
@@ -175,15 +175,16 @@ typeface.
 
 ## Known limits
 
-- **`./scripts/bloodshot check` doesn't pass.** It stops at the test step with 2,536 of 2,539
-  tests passing. Every other step passes. The 3 failures also fail on the upstream version this
+- **`./scripts/bloodshot check` doesn't pass.** It stops at the test step with 2,580 of 2,582
+  tests passing. Every other step passes. The 2 failures also fail on the upstream version this
   fork started from:
   - **Random-walk skin** isn't built for Linux, so no light comes through thin, backlit parts.
-  - **`split_glass`** has no effect on glass surfaces, so reflections stay noisier. Use more samples.
   - **Glossy reflections in temporal shots** come out slightly softer than on the Mac. The Linux
     denoiser is tuned differently, and misses that test's limit by 6%.
 - **Some scenes use the slower CPU tracer.** It takes over by itself for alpha cutouts
   (`alpha_map`), `holdout` and light-group exports, which upstream hasn't built for the GPU on Linux.
+- **`split_glass` only works on thin glass.** On solid glass it has no effect, so reflections stay noisier. Use
+  more samples.
 - **Chinese, Japanese and Korean text draws as boxes.** On Linux, `pkg/ui` falls back only to
   DejaVu Sans or Noto Sans, whatever other fonts are installed.
 - **The viewer window is untested.** `./scripts/view` builds, but the test machine had no display.
@@ -201,7 +202,7 @@ typeface.
   share a single copy of FFmpeg and wgpu-native.
   After pulling a change to `scripts/patches/`, run `./scripts/linux-arm64-setup.sh --force`
   there. An older copy still works, but may lack ray tracing.
-- **Newer upstream changes.** This fork includes upstream up to `778c7fd` (27 December 2026).
+- **Newer upstream changes.** This fork includes upstream up to `4559965` (27 December 2026).
   For later ones, merge `dev` from `https://github.com/anomalyco/bloodshot`, then rerun
   `setup`.
 - **Your own FFmpeg.** Set `BLOODSHOT_FFMPEG_ROOT` to a prefix with `include/`, `lib/` and `bin/`.

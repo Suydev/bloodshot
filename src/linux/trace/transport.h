@@ -93,7 +93,8 @@ typedef struct {
   V volume,sky,transmittance;
 } PtMedia;
 typedef struct {
-  unsigned width,height,control;
+  unsigned width,height,roi_x,roi_y,roi_w,roi_h,control;
+  bool cropped;
   World *world;
   Lens lens;
   const float *backdrop;
@@ -170,6 +171,7 @@ const void *pt_energy(size_t *n);
 const char *pt_gpu(Scene *s,Exposure *e,bool *active);
 Lobes pt_finish(const Material *m,const Surface *s,V view);
 Response pt_eval(const Lobes *l,V dir);
+V pt_eval_coat(const Lobes *l,V dir);
 V pt_scatter(const Lobes *l,float a,float b,float z);
 bool pt_rough_dielectric(const Material *m,const Surface *s,V in_dir,float eta,
                          float tr_rough,unsigned depth,float u0,float u1,float u2,
@@ -185,13 +187,6 @@ V pt_escaped_direct(const World *w,V d,float pdf,PtLightGroups *lg,V lg_scale);
 V pt_escaped(const World *w,V d,float pdf,const float *bg,PtLightGroups *lg,V lg_scale);
 V pt_emitted(const World *w,const Object *o,V p,V outgoing);
 Source pt_propose(const World *w,V p,float a,float b,float select,bool last);
-// Spatially filtered frames let sampled lights shine straight through clear
-// glass, and drop the matching paths that would count that light again.
-static inline bool pt_clear_shadows(const World *w) {
-  const float *c=w->c;
-  return w->glass && !w->dispersion && c[BS_CAM_DENOISE_PASSES]>0 && c[BS_CAM_HISTORY_COUNT]==0 &&
-      c[BS_CAM_FIREFLY_LIMIT]>0 && c[BS_CAM_PHOTONS]==0 && c[BS_CAM_BOUNCES]>=4;
-}
 V pt_visibility_from(const World *w,V p,V d,float length,float time,float start,unsigned ignore);
 V pt_visibility(const World *w,V p,V d,float length,float time);
 V pt_direct(const World *w,const Surface *s,const Lobes *l,float time,Net n,unsigned depth,bool last,

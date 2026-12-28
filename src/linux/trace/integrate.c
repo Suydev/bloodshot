@@ -57,7 +57,18 @@ static inline __attribute__((always_inline)) V path(
   PtMedPath mp={&r,&mask,&weight,&sum,&width,&spread,&min_alpha,&last_gloss,&pdf,&last_dist,
                 &fire_share,&last_lt_pos,&last_lt_n,&receiver,&caustic,&fog_path,&guide_chain,
                 &med_scatters,&limit,&fog_op,eye,lg,0.f,false};
-  for (unsigned depth=0;depth<=limit;depth++) {
+  PtGlassSplit gsplit={0};
+  for (unsigned branch=0;branch<2;branch++) {
+  if (branch) {
+    if (simple || !gsplit.active) break;
+    r=gsplit.r; weight=gsplit.weight; mask=gsplit.mask; width=gsplit.width;
+    spread=2*lens.slope/e->height; min_alpha=0; pdf=0; lambda=0; start=0;
+    last_gloss=rgb(1); fire_share=rgb(1); last_dist=0.f; fog_dist=0.f; fog_op=0.f;
+    inside=NULL; media=(PtMediumStack){0}; thin_cross=0; sheer_skip=0; med_scatters=0;
+    receiver=false; caustic=false; fog_path=false; guide_chain=false;
+    limit=(unsigned)c[BS_CAM_BOUNCES]; n.seed^=0x5bd1e995u;
+  }
+  for (unsigned depth=branch;depth<=limit;depth++) {
     bool terminal=depth==limit;
     unsigned key=depth*BounceDims;
     Hit h=pt_hit(w,r,time,mask,start,FLT_MAX);
@@ -106,7 +117,7 @@ static inline __attribute__((always_inline)) V path(
     if (first_surf) {
       if (g->id!=PaneImage) g->id=h.id;
       g->z=(sheer_z+h.t)*dot(r.d,lens.fwd);
-    } else if (depth==sheer_skip+1) g->second=h.t;
+    } else if (!branch && depth==sheer_skip+1) g->second=h.t;
     if (inside) {
       int32_t top=(!simple && w->mediums) ? pt_medium_top(&media) : -1;
       const BsMedium3D *hm=top>=0 ? pt_medium_of_obj(w,&w->objects[top]) : NULL;
@@ -167,14 +178,15 @@ static inline __attribute__((always_inline)) V path(
     if (m->finish.w>0 || (!terminal && m->medium.w<=1 && !m->pbr.y && peak(m->emit.xyz)>0)) {
       // The explicit forward estimator owns E→opaque→transmission(s)→spot.
       if (receiver && caustic && !inside && ((m->finish.w==BS_DRAW_SPOT && m->lamp.z && c[BS_CAM_PHOTONS]) ||
-          pt_clear_shadows(w))) break;
+          (w->glass && !w->dispersion && c[BS_CAM_DENOISE_PASSES]>0 && c[BS_CAM_HISTORY_COUNT]==0 &&
+          c[BS_CAM_FIREFLY_LIMIT]>0 && c[BS_CAM_PHOTONS]==0 && c[BS_CAM_BOUNCES]>=4))) break;
       float ratio=1;
       if (pdf>0 && m->finish.w>0 && m->finish.w!=4) {
         Ray lr=last_dist>0.f ? (Ray){r.o-r.d*last_dist,r.d} : r;
         ratio=mis(pdf,pt_light_pdf(w,o,lr,last_dist>0.f ? h.t+last_dist : h.t,last_lt_pos,last_lt_n));
       }
       if (m->finish.w==4) {
-        float omega=TAU*cap_height(m,m->origin.xyz-(pdf>0 ? r.o-r.d*last_dist : r.o));
+        float omega=TAU*cap_height(m,m->origin.xyz-r.o);
         if (pdf>0) ratio=mis(pdf,(1-w->env_p)*o->pmf/hi(1.e-20f,omega));
         if (!depth) ratio*=m->base.x;
         float ct=pt_coronal_T(m,r,h.t,hash32(n.seed+n.sample*53+key)+4);
@@ -299,18 +311,10 @@ static inline __attribute__((always_inline)) V path(
     uint32_t bounce=reflection_mask(m);
     if (glass) {
       bool guide_skip=false;
-      if (m->finish.w==0 && m->media.w>0) {
-        // A wall has no inside, so passing one is not a bounce.
-        if (pt_step_thin(w,o,&s,hit_eb,eff_ior,h.t,time,n,key,depth,limit,bounce,inside!=NULL,width,spread,
-                         &r,&weight,&sum,&mask,&last_gloss,&receiver,&caustic,&pdf,&last_dist,
-                         &guide_chain,&guide_skip,lg) &&
-            thin_cross<16u) { ++thin_cross; ++limit; }
-        if (guide_skip) g->id=PaneImage;
-        continue;
-      }
       if (!pt_step_glass(w,o,&s,h.id,hit_prio,hit_eb,eff_ior,time,n,key,depth,&thin_cross,&limit,bounce,
                          width,fg,&media,&inside,&r,&weight,&sum,&lambda,&spread,&min_alpha,
-                         &mask,&last_gloss,&receiver,&caustic,&pdf,&guide_chain,&guide_skip,lg))
+                         &mask,&last_gloss,&receiver,&caustic,&pdf,h.t,&last_dist,&guide_chain,&guide_skip,lg,
+                         (!simple && !branch) ? &gsplit : NULL))
         break;
       if (guide_skip) g->id=PaneImage;
       continue;
@@ -420,6 +424,7 @@ static inline __attribute__((always_inline)) V path(
       start=pt_fiber_exit(w,&s,m,r,time,FLT_MAX,mask);
     } else r=(Ray){offset(s.p,back ? -s.geometric : s.geometric),d};
   }
+  }
   if (split) {
     V d=diff+(sum-sum_after_0)*diff_part;
     *diff_out=finite3(sum) ? vmin(vmax(d,rgb(0)),vmax(sum,rgb(0))) : d;
@@ -430,7 +435,8 @@ static inline __attribute__((always_inline)) V path(
 static inline __attribute__((always_inline)) void pixels(void *ptr,unsigned y,bool simple) {
   Exposure *e=ptr;
   const float *c=e->world->c;
-  for (unsigned x=0;x<e->width;x++) {
+  unsigned x0=e->roi_x,x1=x0+e->roi_w;
+  for (unsigned x=x0;x<x1;x++) {
     unsigned pixel=y*e->width+x;
     Net n={hash32(pixel+(uint32_t)c[BS_CAM_SAMPLE_TICK]*0x9e3779b9u),0,(e->control&White)!=0};
     const float *bg=e->backdrop ? e->backdrop+4*pixel : NULL;
@@ -560,8 +566,8 @@ static inline __attribute__((always_inline)) void pixels(void *ptr,unsigned y,bo
     }
   }
 }
-static void direct_row(void *ptr,unsigned y) { pixels(ptr,y,true); }
-static void row(void *ptr,unsigned y) { pixels(ptr,y,false); }
+static void direct_row(void *ptr,unsigned y) { Exposure *e=ptr; pixels(e,e->roi_y+y,true); }
+static void row(void *ptr,unsigned y) { Exposure *e=ptr; pixels(e,e->roi_y+y,false); }
 const char *pt_raw(Scene *s,Exposure *e) {
   bool dispatched=false;
   e->has_glossy=false;
@@ -569,6 +575,7 @@ const char *pt_raw(Scene *s,Exposure *e) {
   e->has_groups=false;
   const char *err=pt_gpu(s,e,&dispatched);
   e->on_gpu=dispatched;
+  if (dispatched) plate_roi_reset(e);
   if (!err && !dispatched) {
     if (!(e->control&Generic)) pt_specialize(e->world);
     err=pt_bake(e);
@@ -577,7 +584,8 @@ const char *pt_raw(Scene *s,Exposure *e) {
     bool simple=!err && !(e->control&Generic) && w->c[BS_CAM_BOUNCES]==1 && !w->glass && !w->fire &&
                 !e->di && !e->grid && !w->panes && !w->mediums && !w->stellar && !haze(w->c);
     if (!err) {
-      bs_rows(e->height,simple ? direct_row : row,e);
+      if (e->cropped) plate_clear_roi(e);
+      bs_rows(e->roi_h,simple ? direct_row : row,e);
       if (e->glossy) e->has_glossy=true;
       if (e->matte) e->has_matte=true;
       if (e->groups) e->has_groups=true;
@@ -600,7 +608,7 @@ const char *pt_render(Scene *s,unsigned w,unsigned h,const float *backdrop,float
   World world;
   const char *error=pt_world(&world,s,c);
   size_t n=(size_t)w*h;
-  Exposure e={.world=&world,.width=w,.height=h,.control=s->control,.backdrop=backdrop};
+  Exposure e={.world=&world,.width=w,.height=h,.roi_w=w,.roi_h=h,.control=s->control,.backdrop=backdrop};
   V4 *tmp=NULL;
   PlateScratch *ps=NULL;
   bool owned=true;
@@ -651,6 +659,7 @@ const char *pt_render(Scene *s,unsigned w,unsigned h,const float *backdrop,float
   pt_init_samples();
   s->stellar=world.stellar && !c[BS_CAM_DENOISE_PASSES];
   e.lens=pt_lens(c,0);
+  plate_resolve_roi(&e,&world,c);
   error=c[BS_CAM_HISTORY_COUNT] ? pt_temporal(s,&e,tmp) : pt_raw(s,&e);
   if (error) goto done;
   uint32_t tick=(uint32_t)c[BS_CAM_SAMPLE_TICK];

@@ -93,11 +93,11 @@ V pt_reuse(const Exposure *e,unsigned pixel,const Surface *s,const Lobes *l,floa
   // Give a fixed guide field finite total influence as SPP rises, without
   // consulting radiance, the selected light or any future sample budget.
   float round=n.sample/e->fields;
-  float reuse=1/(1+sq(hi(0,round-1)*.5f));
-  // One slot stands for all the candidates it was drawn from. Fade that too.
-  float share=reuse*(1+(w->c[BS_CAM_DI_CANDIDATES]-1)*reuse);
+  float decay=1/(1+sq(hi(0,round-1)*.5f));
   // Deterministic cutoff independent of radiance/samples: preserves unbiasedness.
-  if (reuse<1.e-4f) extras=0;
+  if (decay<1.e-4f) extras=0;
+  // Weight seeded reservoirs by their candidate count M against the M=1 fresh draw.
+  float reuse=decay*w->c[BS_CAM_DI_CANDIDATES];
   unsigned code=extras ? support(s,l) : 0;
   float count=0,extra=0;
   for (unsigned j=0;j<=extras;j++) {
@@ -119,13 +119,13 @@ V pt_reuse(const Exposure *e,unsigned pixel,const Surface *s,const Lobes *l,floa
       if (!(r.uvw.w>0 && isfinite(r.uvw.w)) || (depth_bits(r.normal.w)&SupportMask)!=code ||
           !(fabsf(r.normal.w-distance)<=.075f*distance) ||
           !(dot(r.normal.xyz,s->frame.z)>=.91f)) continue;
-      u=r.uvw.xyz; factor=r.uvw.w*share;
+      u=r.uvw.xyz; factor=r.uvw.w*reuse;
       normal=r.normal.xyz;
       // Partition of unity in proposal coordinates. Transfer this donor's
       // share *behind* its horizon to the independent draw. Evaluate the
       // same mask on both coordinates, at the receiver, never substitute
       // a fresh sample because the selected pilot itself has zero flux.
-      if (!l->fiber && !l->through && dot(normal,fresh.dir)<=0) extra+=share;
+      if (!l->fiber && !l->through && dot(normal,fresh.dir)<=0) extra+=reuse;
     }
     Candidate item=pt_proposal(w,s,l,u,last);
     if (!j) fresh=item;
@@ -133,7 +133,7 @@ V pt_reuse(const Exposure *e,unsigned pixel,const Surface *s,const Lobes *l,floa
     float t=importance(item.flux),weight=factor*t;
     sum+=weight;
     if (!j || uniform(seed+31*j)*sum<weight) { pick=item; selected=t; }
-    count+=j ? share : 1;
+    count+=j ? reuse : 1;
   }
   if (extra>0) {
     float t=importance(fresh.flux),weight=extra*t;
