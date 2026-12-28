@@ -1,0 +1,38 @@
+/// A 16-bit PNG without a colour tag holds sRGB values, not linear light, both
+/// as a still image and as a texture embedded in a model.
+namespace bloodshot
+
+test "media: an untagged 16-bit PNG decodes as sRGB, as a still and as a texture" {
+    provide { Host, std.sys.SystemFs } {
+        std.sys.Fs.make_dir_all("target")?
+        let deep: Vec<u16> = Vec.filled(64u64, 0xFFFFu16)
+        let plain: Vec<u8> = Vec.filled(64u64, 255u8)
+        let codes: [u8; 3] = [67u8, 128u8, 201u8]
+        for i in 0..16u64 {
+            for c in 0..3u64 {
+                deep[4 * i + c] = codes[c].to_u16() * 257u16
+                plain[4 * i + c] = codes[c]
+            }
+        }
+        write_rgba16_png(deep.view_of(), 4u32, 4u32, "target/png16_deep.png")?
+        save_rgba_png("target/png16_plain.png", 4u32, 4u32, plain)?
+
+        let img = decode_image_rgba("target/png16_deep.png")?
+        for c in 0..3u64 { assert (img.rgba[c].to_i32() - codes[c].to_i32()).abs() <= 1 }
+
+        let seen: Vec<f32> = []
+        for path in ["target/png16_deep.png", "target/png16_plain.png"] {
+            let g = Geometry3D {}
+            let panel = g.add(Mesh3D.panel())
+            let map = g.encoded_image(std.sys.Fs.read(path)?)?
+            let s = Scene3D {}
+            s.begin(Camera3D { eye: v3(0.0, 0.0, 3.0), target: v3(0.0, 0.0, 0.0), focus_distance: 3.0, fov_y_deg: 10.0 },
+                Trace3D { sample_key: .Some(3u64), spp: 4u32, bounces: 3u32, firefly_limit: 0.0, environment: v3(1.0, 1.0, 1.0) })
+            s.instance(panel, Transform3D {}.scaled(4.0, 4.0, 1.0),
+                Material3D { albedo: v3(1.0, 1.0, 1.0), base_ior: 1.0, roughness: 1.0, albedo_map: map })
+            let px = trace_size(g, s, 8u32, 8u32)?
+            for c in 0..3u64 { seen.push(px[4u64 * 36u64 + c]) }
+        }
+        for c in 0..3u64 { assert seen[3 + c] > 0.02 && (seen[c] - seen[3 + c]).abs() < 0.02 * seen[3 + c] }
+    }
+}

@@ -176,6 +176,7 @@ static uint32_t *decode_view(const uint8_t *data,int len,unsigned *w,unsigned *h
   if (len>=8 && !png_sig_cmp(data,0,8)) {
     png_image img={.version=PNG_IMAGE_VERSION};
     if (!png_image_begin_read_from_memory(&img,data,len)) return NULL;
+    img.flags|=PNG_IMAGE_FLAG_16BIT_sRGB; // keep the values of an untagged 16-bit file
     img.format=PNG_FORMAT_RGBA;
     *w=img.width; *h=img.height;
     uint32_t *p=(*w && *h && *w<=BS_MAP_MAX_DIM && *h<=BS_MAP_MAX_DIM && (uint64_t)(*w)*(*h)<=BS_MAP_MAX_TEXELS)

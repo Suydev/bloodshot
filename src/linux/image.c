@@ -97,6 +97,8 @@ uint64_t bloodshot_image_open_slice(const uint8_t *path, uint64_t len,
   uint8_t *pixels = NULL, *rot = NULL;
   if (!turn || turn > 8 || !png_image_begin_read_from_memory(&im, data, size))
     goto bad;
+  // libpng takes an untagged 16-bit file for linear light. Ours are sRGB.
+  im.flags |= PNG_IMAGE_FLAG_16BIT_sRGB;
   im.format = PNG_FORMAT_RGBA;
   unsigned w = im.width, h = im.height;
   if (!w || !h || (uint64_t)w * h > 33554432)
