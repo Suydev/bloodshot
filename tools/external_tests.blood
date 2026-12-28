@@ -1,0 +1,226 @@
+/// Tests for the global command (`scripts/bloodshot-external`) and its installer, with a stand-in
+/// engine and compiler. Everything they write stays under `target/`.
+namespace tools.external
+
+priv const LINUX: u8 = 0
+priv const ENGINE_FILES: [str; 11] = [
+    "scripts/bloodshot", "scripts/bloodshot-external", "scripts/install-user.sh", "scripts/BLOOD_SHA",
+    "scripts/resolve-blood.sh", "scripts/lib/env.sh", "scripts/lib/build.sh", "scripts/lib/render.sh",
+    "scripts/lib/external.sh", "scripts/lib/wgpu.sh", "scripts/lib/linux-arm64.sh",
+]
+
+/// Builds a "film" that says what it is, where it ran and how, and reads the project's note. A source
+/// with BROKEN in it fails as a syntax error would.
+priv const COMPILER: str = """
+#!/usr/bin/env bash
+set -euo pipefail
+[[ $$1 == build ]] || exit 9
+echo "build $$2" >> "$$BUILD_LOG"
+if bad=$$(grep -rl BROKEN src/examples/project); then echo "[load] rejected ($$bad) at $$bad:2:10" >&2; exit 1; fi
+cat > "$$4" <<FILM
+#!/usr/bin/env bash
+echo "film $$2 | \\$$* | \\$$(cat project/video/assets/note.txt 2>/dev/null)"
+FILM
+chmod +x "$$4"
+"""
+
+priv const FILM: str = "/// Copper Relay.\nnamespace bloodshot.copper_relay\nlet wav = \"copper-relay.wav\"\n"
+
+/// Stands in for FFmpeg: the "picture" is the file it was given to draw.
+priv const FFMPEG: str = """
+#!/usr/bin/env bash
+while [[ $$# -gt 1 ]]; do if [[ $$1 == -i ]]; then in="$$2"; fi; shift; done
+cp "$$in" "$$1"
+"""
+
+priv struct Lab { root: str }
+
+priv fn run(lab: Lab, cwd: str, prog: str, args: [str]) -> std.sys.Output
+    needs { std.sys.Process, std.sys.Env } fails { std.sys.IoError } {
+    let root = lab.root.clone()
+    let path = std.os.env("PATH") ?? "/usr/bin:/bin"
+    let cmd = std.sys.command("env")
+    // Someone else's Blood settings must not reach the engine's build.
+    cmd.args = [
+        "-u", "XDG_CONFIG_HOME", "HOME=$root/home", "XDG_CACHE_HOME=$root/cache", "BUILD_LOG=$root/builds",
+        "PATH=$root/home/.local/bin:$path", "BLOOD_BIN=/bin/false", "BLOOD_STD_STORE=/nowhere",
+        "GIT_CONFIG_GLOBAL=/dev/null", prog.clone(),
+    ]
+    for a in args { cmd.args.push(a.clone()) }
+    cmd.cwd = "$root/$cwd"
+    std.sys.Process.run_status(cmd)?
+}
+
+priv fn film(lab: Lab, project: str, args: [str]) -> std.sys.Output
+    needs { std.sys.Process, std.sys.Env } fails { std.sys.IoError } {
+    run(lab, project, "${lab.root}/engine/scripts/bloodshot-external", args)?
+}
+
+priv fn commit(lab: Lab) needs { std.sys.Process, std.sys.Env } fails { std.sys.IoError } {
+    let _ = run(lab, "engine", "git", ["add", "-A"])?
+    let _ = run(lab, "engine", "git", [
+        "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "engine",
+    ])?
+}
+
+priv fn passed(out: std.sys.Output) -> bool { out.status == (std.sys.Exit.Code { code: 0 }) }
+
+priv fn open_lab(name: str) -> Lab
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { std.sys.IoError, std.Malformed } {
+    let (pid, nonce) = std.sys.Fs.temp_seed(name)
+    let rel = "target/$name-${pid}-${nonce}"
+    for dir in [
+        "home", "one/app/video/assets", "two/app", "engine/scripts/lib", "engine/pkg", "engine/tools", "engine/src/examples/flagship",
+    ] { std.sys.Fs.make_dir_all("$rel/$dir")? }
+    let lab = Lab { root: std.sys.Fs.resolve(rel)? }
+    let engine = "${lab.root}/engine"
+    for f in ENGINE_FILES { let _ = std.sys.Fs.copy_file_with(f, "$engine/$f", std.sys.CopyOptions {})? }
+    let sha = std.sys.Fs.read_text("scripts/BLOOD_SHA")?.trim().clone()
+    let bin = "$engine/.toolchain/blood-0.0.23-${sha[0..9]}/bin"
+    std.sys.Fs.make_dir_all(bin)?
+    std.sys.write_text("$bin/blood", COMPILER)?
+    let _ = run(lab, "engine", "chmod", ["+x", "$bin/blood", "scripts/bloodshot", "scripts/bloodshot-external", "scripts/install-user.sh"])?
+    std.sys.write_text("$engine/.gitignore", "pkg/\ntarget/\n.toolchain/\n")?
+    std.sys.write_text("$engine/workspace.blood", "Workspace {}\n")?
+    std.sys.write_text("$engine/src/examples/flagship/copper_relay.blood", FILM)?
+    for repo in ["engine", "one/app", "two/app"] { let _ = run(lab, repo, "git", ["init", "-q", "."])? }
+    commit(lab)?
+    lab
+}
+
+test "tools.external: a film is built outside the engine and rendered into its own project" {
+    if std.os.target_os() != LINUX { return }
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemEnv } {
+        let lab = open_lab("external-film")?
+        let root = lab.root.clone()
+        defer { std.sys.Fs.remove_tree(root) ?? () }
+        let early = film(lab, "one/app", ["verify", "intro"])?
+        assert !passed(early) && early.stderr.contains("bloodshot init")
+        assert passed(film(lab, "one/app", ["init"])?)
+        assert !passed(film(lab, "one/app", ["new", "Bad-Name"])?)
+        assert passed(film(lab, "one/app", ["new", "intro"])?)
+        assert !passed(film(lab, "one/app", ["new", "intro"])?)
+        let source = std.sys.Fs.read_text("$root/one/app/video/intro.blood")?
+        assert source == "/// Intro.\nnamespace bloodshot.intro\nlet wav = \"intro.wav\"\n"
+        assert film(lab, "one/app", ["verify", "nope"])?.stderr == "bloodshot: no film 'nope' in $root/one/app/video (films: intro)\n"
+        assert film(lab, "one/app", ["verify", "copper_relay"])?.stderr.contains("bloodshot new <film> --from copper_relay")
+        assert film(lab, "one/app", ["frame", "intro", "90"])?.stderr == "bloodshot: write f90 for frame 90, or 90ms for a time\n"
+
+        // A film reads the project's files through `project/`, and is found from any folder inside it.
+        std.sys.write_text("$root/one/app/video/assets/note.txt", "from one")?
+        let verify = film(lab, "one/app/video/assets", ["verify", "intro"])?
+        assert passed(verify)
+        assert verify.stdout == "film bloodshot.intro.main | --lint | from one\n"
+
+        std.sys.write_text("$root/one/app/video/bloodshot.toml", "[render]\nsize = \"1280x720\" # small\nfps = 30\nbackend = \"ffmpeg\"\n")?
+        let render = film(lab, "one/app/video", ["render", "video/intro.blood"])?
+        assert render.stdout.contains("| --render $root/one/app/video/output/intro.mp4 --size 1280x720 --fps 30 --backend ffmpeg |")
+        let flags = film(lab, "one/app/video", ["render", "intro", "x.mp4", "--size", "640x360", "--fps=24", "--backend", "vaapi", "--audio-out", "x.wav"])?
+        assert flags.stdout.contains("| --render $root/one/app/video/x.mp4 --size 640x360 --fps=24 --backend vaapi --audio-out $root/one/app/video/x.wav |")
+        let draft = film(lab, "one/app", ["render", "intro", "--draft"])?
+        assert draft.stdout.contains("/intro.mp4 --draft --backend ffmpeg |")
+        let frame = film(lab, "one/app", ["frame", "intro", "f90"])?
+        assert frame.stdout.contains("| --still $root/one/app/video/output/intro_f90.png --at f90 --match-render |")
+
+        // Unchanged source is not built again, even after another film took its place.
+        assert passed(film(lab, "one/app", ["new", "other"])?)
+        assert passed(film(lab, "one/app", ["verify", "other"])?)
+        assert passed(film(lab, "one/app", ["verify", "intro"])?)
+        assert std.sys.Fs.read_text("$root/builds")? == "build bloodshot.intro.main\nbuild bloodshot.other.main\n"
+
+        std.sys.write_text("$root/one/app/video/bloodshot.toml", "[render]\nsise = 3\n")?
+        let typo = film(lab, "one/app", ["verify", "intro"])?
+        assert !passed(typo) && typo.stderr.contains("bloodshot.toml:2: unknown setting 'sise'")
+        assert run(lab, "engine", "git", ["status", "--porcelain"])?.stdout == ""
+    }
+}
+
+test "tools.external: broken films, other projects and engine updates stay apart" {
+    if std.os.target_os() != LINUX { return }
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemEnv } {
+        let lab = open_lab("external-apart")?
+        let root = lab.root.clone()
+        defer { std.sys.Fs.remove_tree(root) ?? () }
+        for project in ["one/app", "two/app"] {
+            assert passed(film(lab, project, ["init"])?)
+            assert passed(film(lab, project, ["new", "intro"])?)
+        }
+        std.sys.write_text("$root/one/app/video/bad.blood", "namespace bloodshot.bad\nBROKEN\n")?
+        assert passed(film(lab, "one/app", ["verify", "intro"])?)
+        let bad = film(lab, "one/app", ["verify", "bad"])?
+        assert !passed(bad) && bad.stderr.contains("at video/bad.blood:2:10")
+        assert passed(film(lab, "one/app", ["verify", "intro"])?)
+
+        // The same folder and film names in another project are a different film.
+        std.sys.Fs.make_dir_all("$root/two/app/video/assets")?
+        std.sys.write_text("$root/two/app/video/assets/note.txt", "from two")?
+        assert film(lab, "two/app", ["verify", "intro"])?.stdout.contains("| from two")
+        assert !film(lab, "one/app", ["verify", "intro"])?.stdout.contains("from two")
+
+        // An engine commit reaches a project the next time it is used. A pinned one keeps its version.
+        let first = run(lab, "engine", "git", ["rev-parse", "HEAD"])?.stdout.trim().clone()
+        std.sys.write_text("$root/one/app/video/bloodshot.toml", "[engine]\nrevision = \"${first[0..10]}\"\n")?
+        std.sys.write_text("$root/engine/src/new.blood", "namespace bloodshot\n")?
+        commit(lab)?
+        assert passed(film(lab, "one/app", ["verify", "intro"])?)
+        assert passed(film(lab, "two/app", ["verify", "intro"])?)
+        let copies = run(lab, "cache/bloodshot/workspaces", "sh", ["-c", "ls */engine/src/new.blood | wc -l"])?
+        assert copies.stdout.trim() == "1"
+
+        // Cleaning removes the copy and never follows its link into the project.
+        assert passed(film(lab, "one/app", ["clean", "--all"])?)
+        assert std.sys.Fs.list("$root/cache/bloodshot/workspaces")?.len() == 0
+        assert std.sys.Fs.exists("$root/one/app/video/intro.blood")?
+        assert std.sys.Fs.exists("$root/engine/pkg")?
+    }
+}
+
+test "tools.external: an SVG is drawn at the asked width, in its own proportions" {
+    if std.os.target_os() != LINUX { return }
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemEnv } {
+        let lab = open_lab("external-png")?
+        let root = lab.root.clone()
+        defer { std.sys.Fs.remove_tree(root) ?? () }
+        std.sys.Fs.make_dir_all("$root/home/.local/bin")?
+        std.sys.write_text("$root/home/.local/bin/ffmpeg", FFMPEG)?
+        std.sys.write_text("$root/home/.local/bin/ffprobe", "#!/bin/sh\necho 1x1\n")?
+        let _ = run(lab, "home", "chmod", ["+x", ".local/bin/ffmpeg", ".local/bin/ffprobe"])?
+        for (given, drawn) in [
+            ("<svg viewBox=\"0 0 300 120\"><g/></svg>", "<svg width=\"600\" height=\"240\" viewBox=\"0 0 300 120\"><g/></svg>"),
+            ("<svg width='6em' height='50%' viewBox='-5,-5 10,20' stroke-width='3'/>", "<svg width=\"600\" height=\"1200\" viewBox='-5,-5 10,20' stroke-width='3'/>"),
+            ("<svg\n width=\"30px\" height=\"10\"/>", "<svg width=\"600\" height=\"200\" viewBox=\"0 0 30 10\"/>"),
+        ] {
+            std.sys.write_text("$root/home/a.svg", given)?
+            assert passed(film(lab, "home", ["png", "a.svg", "out/a.png", "--width", "600"])?)
+            assert std.sys.Fs.read_text("$root/home/out/a.png")? == "$drawn\n"
+        }
+        std.sys.write_text("$root/home/a.svg", "<svg width=\"100%\"/>")?
+        assert film(lab, "home", ["png", "a.svg", "b.png"])?.stderr.contains("needs a viewBox")
+        assert !passed(film(lab, "home", ["png", "missing.svg", "b.png"])?)
+    }
+}
+
+test "tools.external: the installer adds its two links and touches nothing else" {
+    if std.os.target_os() != LINUX { return }
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemEnv } {
+        let lab = open_lab("external-install")?
+        let root = lab.root.clone()
+        defer { std.sys.Fs.remove_tree(root) ?? () }
+        let installer = "$root/engine/scripts/install-user.sh"
+        let command = "$root/home/.local/bin/bloodshot"
+        let skill = "$root/home/.config/opencode/skills/bloodshot"
+        assert passed(run(lab, "home", installer, [])?)
+        assert passed(run(lab, "home", installer, [])?)
+        assert std.sys.Fs.read_link(command)? == "$root/engine/scripts/bloodshot-external"
+        assert std.sys.Fs.read_link(skill)? == "$root/engine/skills/bloodshot-external"
+        assert run(lab, "one/app", "bloodshot", ["help"])?.stdout.contains("bloodshot init")
+        assert passed(run(lab, "home", installer, ["--uninstall"])?)
+        assert !std.sys.Fs.exists(command)? && !std.sys.Fs.exists(skill)?
+
+        std.sys.write_text(command, "someone else's\n")?
+        assert !passed(run(lab, "home", installer, [])?)
+        assert !std.sys.Fs.exists(skill)?
+        assert passed(run(lab, "home", installer, ["--uninstall"])?)
+        assert std.sys.Fs.read_text(command)? == "someone else's\n"
+    }
+}

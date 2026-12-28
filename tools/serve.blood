@@ -1,0 +1,287 @@
+/// `bloodshot serve`: watch a project's results from a browser on the local network.
+///
+/// Read-only. It answers for the movies, pictures and sounds it finds in one folder and the folders
+/// directly inside it. A request is compared with that list and never turned into a path, so
+/// no request can name another file. Links and hidden files are left out.
+///
+/// Usage: serve DIR HOST PORT TITLE SHOWN_HOST
+namespace tools.serve
+
+priv const MAX_HEAD: u64 = 16384
+/// Longest reply to a range request. A paused player stops reading, so short replies free the worker.
+priv const MAX_PART: u64 = 2_097_152
+priv const BLOCK: u64 = 262_144
+priv const WORKERS: u64 = 32
+
+priv struct Item { path: str, mime: str, len: u64, modified_ns: i64 }
+priv struct Request { method: str, path: str, range: str }
+/// Bytes `from..to` of a file. `partial` answers a range request.
+@derive(Copy, Eq)
+priv struct Part { from: u64, to: u64, partial: bool }
+
+priv fn mime_of(name: str) -> Option<str> {
+    let kinds = [
+        (".mp4", "video/mp4"), (".mov", "video/quicktime"), (".webm", "video/webm"), (".gif", "image/gif"),
+        (".png", "image/png"), (".jpg", "image/jpeg"), (".wav", "audio/wav"), (".m4a", "audio/mp4"),
+    ]
+    for (end, mime) in kinds {
+        if name.ends_with(end) { return .Some(mime.clone()) }
+    }
+    .None
+}
+
+priv fn add_files(root: str, folder: str, mut out: Vec<Item>) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let folders: Vec<str> = []
+    for entry in std.sys.Fs.list(if folder == "" { root.clone() } else { "$root/$folder" })? {
+        if entry.name.starts_with(".") { continue }
+        let path = if folder == "" { entry.name.clone() } else { "$folder/${entry.name}" }
+        if entry.kind == .Dir { folders.push(path); continue }
+        if entry.kind != .File { continue }
+        let .Some(mime) = mime_of(entry.name) else { continue }
+        // A render can replace a file between the listing and this.
+        let info = std.sys.Fs.stat("$root/$path") catch { std.sys.IoError { .. } => continue }
+        out.push(Item { path: move path, mime: move mime, len: info.len, modified_ns: info.modified.ns })
+    }
+    folders
+}
+
+/// The newest file first.
+priv fn scan(root: str) -> Vec<Item> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let items: Vec<Item> = []
+    for folder in add_files(root, "", mut items)? { let _ = add_files(root, folder, mut items)? }
+    items.sort_by({ a, b => if a.modified_ns == b.modified_ns { a.path.cmp(b.path) } else { b.modified_ns.cmp(a.modified_ns) } })
+    items
+}
+
+priv fn html_text(s: str) -> str {
+    s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+}
+
+priv fn url_path(s: str) -> str {
+    let hex = "0123456789ABCDEF"
+    let out = std.bytes.Bytes.new()
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        let plain = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
+            || b == '-' || b == '.' || b == '_' || b == '~' || b == '/'
+        if plain { out.push_byte(b); continue }
+        out.push_byte('%')
+        out.push_byte(hex.byte((b >> 4).to_u64()))
+        out.push_byte(hex.byte((b & 15).to_u64()))
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// Changes when any file does. The page polls it.
+priv fn version(items: Vec<Item>) -> str {
+    let hash = std.crypto.Sha256.new()
+    for item in items { hash.update("${item.path}|${item.len}|${item.modified_ns}\n") }
+    std.enc.hex_32(hash.finish())
+}
+
+priv const STYLE: str = """
+:root{color-scheme:light dark;font:16px/1.5 system-ui,sans-serif}
+body{max-width:960px;margin:0 auto;padding:24px 16px}
+h1{font-size:1.5rem}h2{font-size:1rem;margin:0;overflow-wrap:anywhere}
+article{margin:0 0 40px}video,img{display:block;width:100%;height:auto;margin:8px 0;background:#8882}
+audio{width:100%;margin:8px 0}p{margin:0}
+#new{position:fixed;right:16px;bottom:16px;padding:12px 16px;font:inherit}
+"""
+
+/// Reload on a change, unless that would interrupt something playing.
+priv const SCRIPT: str = """
+for(const t of document.querySelectorAll('time'))t.textContent=new Date(+t.dateTime).toLocaleString();
+const b=document.getElementById('new');b.onclick=()=>location.reload();
+setInterval(async()=>{try{
+const v=await(await fetch('/version',{cache:'no-store'})).text();
+if(v===document.body.dataset.version)return;
+if([...document.querySelectorAll('video,audio')].some(m=>!m.paused))b.hidden=false;else location.reload();
+}catch{}},2000);
+"""
+
+priv fn page(title: str, items: Vec<Item>) -> str {
+    let name = html_text(title)
+    let out = "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\">"
+    out.push("<title>$name</title><style>$STYLE</style><body data-version=\"${version(items)}\"><h1>$name</h1>")
+    if items.len() == 0 { out.push("<p>Nothing rendered yet. This page updates when something is.</p>") }
+    for item in items {
+        // The time in the address stops a browser from showing an older render.
+        let url = "/files/${url_path(item.path)}?v=${item.modified_ns}"
+        let label = html_text(item.path)
+        out.push("<article><h2>$label</h2>")
+        if item.mime.starts_with("video/") {
+            out.push("<video controls playsinline preload=\"metadata\" src=\"$url\"></video>")
+        } else if item.mime.starts_with("audio/") {
+            out.push("<audio controls preload=\"metadata\" src=\"$url\"></audio>")
+        } else {
+            out.push("<img loading=\"lazy\" alt=\"$label\" src=\"$url\">")
+        }
+        let tenths = item.len / 104_858
+        out.push("<p><time datetime=\"${item.modified_ns / 1_000_000}\"></time>, ${tenths / 10}.${tenths % 10} MB, ")
+        out.push("<a href=\"$url\" download>download</a></p></article>")
+    }
+    out.push("<button id=\"new\" hidden>Show the new render</button><script>$SCRIPT</script></body></html>")
+    out
+}
+
+/// Parses the request line and the Range header. `.None` for anything malformed.
+priv fn parse_request(head: str) -> Option<Request> {
+    let lines = head.split("\r\n")
+    if lines.len() == 0 { return .None }
+    let words = lines[0].split(" ")
+    if words.len() != 3 { return .None }
+    let path = words[1].split("?")[0].clone()
+    let range = ""
+    for line in lines {
+        let colon = line.find(":") catch { std.NotFound { .. } => continue }
+        if std.text.ascii_lower_str(line[0..colon].clone()) == "range" { range = line[(colon + 1)..line.len()].trim().clone() }
+    }
+    .Some(Request { method: words[0].clone(), path: move path, range: move range })
+}
+
+priv fn number(s: str) -> Option<u64> {
+    let n = std.num.parse_u64(s) catch {
+        std.Malformed { .. } => return .None
+        std.Overflow { .. } => return .None
+    }
+    .Some(n)
+}
+
+/// The bytes to send for a Range header: `bytes=5-9`, `bytes=5-` or `bytes=-5`. A header it can't
+/// read is ignored, as HTTP asks. `.None` when the range starts past the end.
+priv fn part_of(range: str, len: u64) -> Option<Part> {
+    let whole = Part { from: 0, to: len, partial: false }
+    if !range.starts_with("bytes=") || range.contains(",") { return .Some(whole) }
+    let spec = range[6..range.len()].clone()
+    let dash = spec.find("-") catch { std.NotFound { .. } => return .Some(whole) }
+    let first = spec[0..dash].clone()
+    let last = spec[(dash + 1)..spec.len()].clone()
+    let from: u64 = 0
+    let to = len
+    if first == "" {
+        let .Some(n) = number(last) else { return .Some(whole) }
+        if n == 0 { return .None }
+        from = len - std.num.min(n, len)
+    } else {
+        let .Some(n) = number(first) else { return .Some(whole) }
+        from = n
+        if last != "" {
+            let .Some(end) = number(last) else { return .Some(whole) }
+            if end < from { return .Some(whole) }
+            to = if end >= len { len } else { end + 1 }
+        }
+    }
+    if from >= len { return .None }
+    .Some(Part { from, to: std.num.min(to, from + MAX_PART), partial: true })
+}
+
+priv fn reply_head(status: str, mime: str, len: u64, extra: str) -> str {
+    "HTTP/1.1 $status\r\nContent-Type: $mime\r\nContent-Length: $len\r\nCache-Control: no-cache\r\nX-Content-Type-Options: nosniff\r\n${extra}Connection: close\r\n\r\n"
+}
+
+priv fn send_text(fd: std.os.Fd, status: str, mime: str, body: str, head_only: bool) needs { std.sys.Net } fails { std.sys.IoError } {
+    std.sys.Net.send(fd, reply_head(status, "$mime; charset=utf-8", body.len(), ""))?
+    if !head_only { std.sys.Net.send(fd, body)? }
+}
+
+priv fn send_file(fd: std.os.Fd, path: str, mime: str, range: str, head_only: bool)
+    needs { std.sys.Net, std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.sys.Fs.open(path, .Read)?
+    defer { std.sys.Fs.close(move file) ?? () }
+    let len = std.sys.Fs.size(file)?
+    let .Some(part) = part_of(range, len) else {
+        std.sys.Net.send(fd, reply_head("416 Range Not Satisfiable", mime, 0, "Content-Range: bytes */$len\r\n"))?
+        return
+    }
+    let extra = "Accept-Ranges: bytes\r\n"
+    if part.partial { extra.push("Content-Range: bytes ${part.from}-${part.to - 1}/$len\r\n") }
+    std.sys.Net.send(fd, reply_head(if part.partial { "206 Partial Content" } else { "200 OK" }, mime, part.to - part.from, extra))?
+    if head_only { return }
+    let at = part.from
+    while at < part.to {
+        let block = std.bytes.Bytes.new()
+        let got = std.sys.Fs.read_at(file, at, std.num.min(BLOCK, part.to - at), mut block)?
+        if got == 0 { return }
+        std.sys.Net.send(fd, block.view_of())?
+        at += got
+    }
+}
+
+priv fn read_head(fd: std.os.Fd) -> Option<str> needs { std.sys.Net } fails { std.sys.IoError } {
+    let raw = std.bytes.Bytes.new()
+    while raw.len() < MAX_HEAD {
+        if std.sys.Net.recv_upto(fd, mut raw, 4096)? == 0 { return .None }
+        let text = std.text.from_utf8_lossy(raw.view_of())
+        let end = text.find("\r\n\r\n") catch { std.NotFound { .. } => continue }
+        return .Some(text[0..end].clone())
+    }
+    .None
+}
+
+priv fn answer(fd: std.os.Fd, root: str, title: str) needs { std.sys.Net, std.sys.Fs } fails { std.sys.IoError } {
+    let .Some(head) = read_head(fd)? else { return }
+    let .Some(request) = parse_request(head) else {
+        send_text(fd, "400 Bad Request", "text/plain", "Bad request\n", false)?
+        return
+    }
+    let head_only = request.method == "HEAD"
+    if request.method != "GET" && !head_only {
+        send_text(fd, "405 Method Not Allowed", "text/plain", "Read-only\n", false)?
+        return
+    }
+    let items = scan(root)?
+    if request.path == "/" { send_text(fd, "200 OK", "text/html", page(title, items), head_only)?; return }
+    if request.path == "/version" { send_text(fd, "200 OK", "text/plain", version(items), head_only)?; return }
+    for item in items {
+        if request.path != "/files/${url_path(item.path)}" { continue }
+        send_file(fd, "$root/${item.path}", item.mime, request.range, head_only)?
+        return
+    }
+    send_text(fd, "404 Not Found", "text/plain", "Not found\n", head_only)?
+}
+
+/// Accept and answer until the listener fails. A browser that hangs up only ends its own request.
+priv fn work(listener: std.os.Fd, root: str, title: str) needs { std.sys.Net, std.sys.Fs, std.sys.Stdio } {
+    while true {
+        let fd = std.sys.Net.accept(listener) catch {
+            std.sys.IoError { kind, .. } => {
+                std.sys.Stdio.eprintln("bloodshot serve: can't accept connections: $kind")
+                return
+            }
+        }
+        answer(fd, root, title) catch {
+            std.sys.IoError { kind, path } => {
+                if kind != .BrokenPipe && !(kind is .Other { .. }) {
+                    std.sys.Stdio.eprintln("bloodshot serve: $path: $kind")
+                }
+            }
+        }
+        std.sys.Net.close(move fd) ?? ()
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio, std.sys.Net.Live, std.tasks.PoolTasks } {
+        let args = std.os.args()
+        if args.len() != 5 {
+            std.sys.Stdio.eprintln("usage: serve DIR HOST PORT TITLE SHOWN_HOST")
+            return 2
+        }
+        let root = args[0].clone()
+        let title = args[3].clone()
+        let port = std.num.parse_u16(args[2]) catch {
+            _ => { std.sys.Stdio.eprintln("bloodshot serve: '${args[2]}' isn't a port number"); return 2 }
+        }
+        let ip = std.sys.Ipv4Addr { addr: if args[1] == "127.0.0.1" { 0x7f00_0001 } else { 0 } }
+        let listener = std.sys.Net.listen(.V4 { ip, port }, std.sys.ListenOptions {}) catch {
+            std.sys.IoError { kind, .. } => {
+                std.sys.Stdio.eprintln("bloodshot serve: can't use port $port ($kind). Name another with --port")
+                return 1
+            }
+        }
+        std.sys.Stdio.write_out("Serving $root\n  http://${args[4]}:$port/\nCtrl+C stops it.\n") ?? ()
+        let _ = std.tasks.for_n_bounded(WORKERS, WORKERS, { _i => work(listener, root, title) })
+        std.sys.Net.close(move listener) ?? ()
+        1
+    }
+}

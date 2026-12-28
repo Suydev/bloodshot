@@ -2,5 +2,5 @@
 /// engine or a GPU, on a Mac and on Linux.
 Package {
     name: "tools"
-    caps: [.Fs, .Process, .Clock, .Env, .Stdio]
+    caps: [.Fs, .Process, .Clock, .Env, .Stdio, .Net, .Scheduler]
 }

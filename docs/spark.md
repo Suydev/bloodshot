@@ -40,6 +40,9 @@ Spark's hardware encoder. Leave it out to encode on the CPU.
   [hardware ray tracing](#path-tracing)
 - a `clang` link to the newest Clang you have, 19 or later
 
+To make films in your other repositories, by hand or with OpenCode, run `./scripts/install-user.sh`. See
+[Films in your own repositories](external-projects.md).
+
 ## What this fork changes
 
 ### Stale frames
@@ -178,7 +181,7 @@ typeface.
 - `setup` stops with a clear message if Clang is older than 19, FFmpeg is older than 8.0, or
   `glslc` is missing. Before, you found out later from an unclear build or render error.
 - `./scripts/bloodshot frames` finds the arm64 ImageMagick headers.
-- `./scripts/bloodshot check` passes on the Spark, with all 2,714 tests.
+- `./scripts/bloodshot check` passes on the Spark, with all 2,721 tests.
 - `./scripts/bloodshot check` gives each test 600 seconds on Linux, as it does on macOS. On a
   first run, compiling shaders pushed four tests past the old 30 second limit.
 - `bloodshot update` no longer offers the x86-64 build to an arm64 machine. There is no

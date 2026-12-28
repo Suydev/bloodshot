@@ -4,6 +4,7 @@
 |---|---|
 | Install the compiler or the standalone viewer | [Setup and platforms](setup.md) |
 | Run on a DGX Spark or another arm64 Linux machine | [Bloodshot on a DGX Spark](spark.md) |
+| Make films in your own repositories, or ask an agent to | [Films in your own repositories](external-projects.md) |
 | Write your first scene | [Copper Relay and Celadon](../skills/bloodshot/references/first-film.md) |
 | Choose a film, inspect frames or resume a render | [Example films and rendering](films.md) |
 | Edit a take, assemble a timeline or use a live Blender scene | [Editing and playback](editing.md) |

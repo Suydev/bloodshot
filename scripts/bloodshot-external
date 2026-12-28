@@ -1,0 +1,163 @@
+#!/usr/bin/env bash
+# The global `bloodshot` command: make films in any repository, with this checkout as the engine.
+# scripts/install-user.sh links it into ~/.local/bin. See docs/external-projects.md.
+set -euo pipefail
+
+ENGINE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+# shellcheck source=scripts/lib/external.sh
+source "$ENGINE/scripts/lib/external.sh"
+
+usage() {
+  cat <<'USAGE'
+bloodshot: make films in this repository
+
+Start
+  bloodshot init                      Add a video/ folder to this repository
+  bloodshot new <film>                Start a 2D film: video/<film>.blood
+  bloodshot new <film> --3d           Start a path-traced 3D film
+  bloodshot new <film> --from NAME    Start from one of the films in `bloodshot examples`
+  bloodshot list                      This project's films
+  bloodshot png logo.svg out.png [--width 1024]   Convert an SVG, JPEG or WebP. Films load only PNG
+
+Make
+  bloodshot verify <film>             Build it and check every frame on the CPU
+  bloodshot frame <film> f90 [out.png]    One frame, as the video will show it
+  bloodshot strip <film> [out.png]    Contact sheet
+  bloodshot beats <film> [dir]        Stills at every beat
+  bloodshot params <film>             Controls to change with --set NAME=VALUE
+  bloodshot inspect <film> f90        The frame's layout as JSON
+  bloodshot scout <film>              Subject framing and motion as JSON
+  bloodshot render <film> [out.mp4]   The video. See `bloodshot render --help`
+  bloodshot qa <film>                 Check the rendered picture and sound
+  bloodshot run <film> [flags]        Any other film flag. See `bloodshot run <film> --help`
+  bloodshot serve [--port 8090] [--local]     Watch video/output/ from a browser on your network
+
+Learn
+  bloodshot guide [topic]             The filmmaking guides
+  bloodshot catalog "glass" --json    Search the engine's API
+  bloodshot examples                  The engine's own films
+
+Tools (they take file paths, and work outside a project)
+  bloodshot frames | review | diff | lab | sheet | image | qa | probe | track | project |
+            flow | state-diff | daylight | performance
+  bloodshot ffmpeg | ffprobe          The engine's FFmpeg 8
+
+Upkeep
+  bloodshot doctor                    Check the engine, compiler, GPU and encoder
+  bloodshot clean [--all]             Delete this project's build cache, or every project's
+
+Results go to video/output/ unless you name a path. In a film, `project/` is the root of your
+repository (project/video/assets/logo.png), and `assets/` is the engine's.
+USAGE
+}
+
+cmd="${1:-help}"
+shift || true
+
+case "$cmd" in
+  help|--help|-h)
+    usage
+    ;;
+  init)
+    init_project "$@"
+    ;;
+  new)
+    new_film "$@"
+    ;;
+  list)
+    find_project
+    list_films
+    ;;
+  verify|scout)
+    open_film "$@"
+    shift
+    build_if_needed "$FILM"
+    path_flags "$@"
+    flag=--lint
+    [[ $cmd == verify ]] || flag=--scout
+    run_film "$flag" ${ARGS[@]+"${ARGS[@]}"}
+    ;;
+  run)
+    open_film "$@"
+    shift
+    build_if_needed "$FILM"
+    path_flags "$@"
+    run_film ${ARGS[@]+"${ARGS[@]}"}
+    ;;
+  params)
+    open_film "$@"
+    run_params "$@"
+    ;;
+  inspect)
+    open_film "$@"
+    check_time "${2:-}"
+    run_inspect_or_frame "$@"
+    ;;
+  frame)
+    open_film "$@"
+    if [[ $# -lt 2 || "$2" == -* ]]; then die "usage: bloodshot frame <film> <time> [out.png] [flags]   Time: f90, 500ms or 1.5s"; fi
+    at="$2"
+    check_time "$at"
+    shift 2
+    if [[ $# -eq 0 || "$1" == -* ]]; then set -- "$(output_path "${FILM}_$at.png")" "$@"; fi
+    run_inspect_or_frame "$FILM" "$at" "$@"
+    ;;
+  strip|beats)
+    open_film "$@"
+    shift
+    if [[ $# -eq 0 || "$1" == -* ]]; then
+      name="${FILM}_beats"
+      [[ $cmd == beats ]] || name="${FILM}_strip.png"
+      set -- "$(output_path "$name")" "$@"
+    fi
+    "run_$cmd" "$FILM" "$@"
+    ;;
+  render)
+    if [[ $# -eq 0 || "$1" == --help || "$1" == -h ]]; then
+      open_shared
+      run_render --help
+    fi
+    open_film "$@"
+    path_flags "$@"
+    run_render "${ARGS[@]}"
+    ;;
+  qa)
+    if [[ $# -gt 0 && "$1" != -* && ! -e "$1" ]]; then
+      qa_film "$@"
+    else
+      run_tool "$cmd" "$@"
+    fi
+    ;;
+  serve)
+    serve "$@"
+    ;;
+  examples)
+    "$ENGINE/scripts/bloodshot" list | sed "\$d"
+    echo "Start from one with: bloodshot new <film> --from NAME"
+    ;;
+  guide)
+    guide "$@"
+    ;;
+  catalog|frames|review|diff|lab|sheet|image|probe|track|project|flow|state-diff|daylight|performance)
+    run_tool "$cmd" "$@"
+    ;;
+  png)
+    to_png "$@"
+    ;;
+  ffmpeg|ffprobe)
+    use_ffmpeg
+    exec "$cmd" "$@"
+    ;;
+  doctor)
+    doctor
+    ;;
+  clean)
+    clean "$@"
+    ;;
+  setup|check|static|load|edit|dag|lint|test|pictures|golden|sync|warmup|build|proof)
+    die "'$cmd' works on the engine itself. Run ./scripts/bloodshot $cmd in $ENGINE"
+    ;;
+  *)
+    die "unknown command '$cmd' (see bloodshot help)"
+    ;;
+esac

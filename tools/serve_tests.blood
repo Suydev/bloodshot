@@ -1,0 +1,53 @@
+/// Tests for `tools/serve.blood`.
+namespace tools.serve
+
+test "tools.serve: ranges" {
+    let len: u64 = 1000
+    assert part_of("", len) == .Some(Part { from: 0, to: 1000, partial: false })
+    assert part_of("bytes=100-199", len) == .Some(Part { from: 100, to: 200, partial: true })
+    assert part_of("bytes=900-5000", len) == .Some(Part { from: 900, to: 1000, partial: true })
+    assert part_of("bytes=900-", len) == .Some(Part { from: 900, to: 1000, partial: true })
+    assert part_of("bytes=-10", len) == .Some(Part { from: 990, to: 1000, partial: true })
+    assert part_of("bytes=-5000", len) == .Some(Part { from: 0, to: 1000, partial: true })
+    assert part_of("bytes=1000-", len) is .None
+    assert part_of("bytes=-0", len) is .None
+    assert part_of("bytes=0-", 0) is .None
+    // The last byte there is, and a long range cut to one part.
+    assert part_of("bytes=0-18446744073709551615", len) == .Some(Part { from: 0, to: 1000, partial: true })
+    assert part_of("bytes=0-", MAX_PART * 3) == .Some(Part { from: 0, to: MAX_PART, partial: true })
+    // Anything else is answered with the whole file.
+    for odd in ["bytes=", "bytes=x-", "bytes=5-2", "bytes=0-1,5-6", "lines=1-2", "bytes=99999999999999999999-"] {
+        assert part_of(odd, len) == .Some(Part { from: 0, to: 1000, partial: false })
+    }
+}
+
+test "tools.serve: requests" {
+    let .Some(r) = parse_request("GET /files/a.mp4?v=1 HTTP/1.1\r\nHost: x:80\r\nRANGE:  bytes=1-2 ") else { assert false; return }
+    assert r.method == "GET" && r.path == "/files/a.mp4" && r.range == "bytes=1-2"
+    assert parse_request("junk") is .None
+    assert parse_request("") is .None
+}
+
+test "tools.serve: only listed files have an address" {
+    provide { std.sys.SystemFs } {
+        let (pid, nonce) = std.sys.Fs.temp_seed("serve")
+        let root = "target/serve-test-${pid}-${nonce}"
+        defer { std.sys.Fs.remove_tree(root) ?? () }
+        std.sys.Fs.make_dir_all("$root/beats/deep")?
+        for name in ["a.mp4", ".hidden.png", "notes.txt", "beats/x <1>.png", "beats/deep/y.png"] {
+            std.sys.write_text("$root/$name", "x")?
+        }
+        std.sys.Fs.symlink("/etc/hostname", "$root/link.png")?
+        let items = scan(root)?
+        let paths: Vec<str> = []
+        for item in items { paths.push(item.path.clone()) }
+        paths.sort()
+        assert paths == ["a.mp4", "beats/x <1>.png"]
+        let html = page("a <b>", items)
+        assert html.contains("<h1>a &lt;b&gt;</h1>") && html.contains("beats/x &lt;1&gt;.png")
+        assert html.contains("src=\"/files/beats/x%20%3C1%3E.png?v=")
+        let before = version(items)
+        std.sys.write_text("$root/a.mp4", "longer")?
+        assert version(scan(root)?) != before
+    }
+}

@@ -15,7 +15,8 @@
 > for the NVIDIA DGX Spark (GB10) and other arm64 Linux machines.** It fixes stale frames in
 > renders, path traces on the GPU's ray tracing cores and denoises there too, and adds a
 > one-command arm64 setup.
-> Start with [Bloodshot on a DGX Spark](docs/spark.md). The packaged installs below are
+> Start with [Bloodshot on a DGX Spark](docs/spark.md), then use it from
+> [any of your repositories](docs/external-projects.md). The packaged installs below are
 > upstream's and don't include arm64 Linux.
 
 > [!WARNING]
