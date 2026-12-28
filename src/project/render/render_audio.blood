@@ -599,6 +599,63 @@ priv fn run_ffmpeg_with_spilled_graph(args: [str], total: i64, stage_parent: str
     proj_rf_run_outcome(prepared.view_of(), total)
 }
 
+/// Runs FFmpeg with merged stdout/stderr streamed line-by-line, emitting progress events live.
+priv fn run_ffmpeg_stream_outcome(args: [str], total: i64, stage_parent: str) -> ProjRfRunOutcome
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, Host } fails { ProjError } {
+    let (prepared, temp_dir) = spill_filter_complex_args(args, stage_parent)?
+    defer {
+        if temp_dir is .Some(d) { std.sys.Fs.remove_tree(d) ?? () }
+    }
+    let child = match proj_os_proc_spawn_merged(prepared.view_of(), "", []) {
+        .Ok(c) => c,
+        .Err(_) => {
+            return ProjRfRunOutcome {
+                spawn_failed: true, spawn_message: "ffmpeg: cannot run ffmpeg", status: 0,
+                frames: 0, needs_canvas: false, detail: "", progress_done: [],
+            }
+        }
+    }
+    proj_os_fd_close(child.stdin_fd)
+    let wait_done = false
+    defer {
+        proj_os_fd_close(child.stdout_fd)
+        if !wait_done { let _ = proj_os_proc_wait(child.pid, 0i32, 2u32) }
+    }
+    let frames: i64 = 0
+    let needs_canvas = false
+    let diagnostics: Vec<str> = []
+    loop {
+        match proj_os_fd_readline(child.stdout_fd, -1i32, 65536u64) {
+            .Ok(raw) => {
+                if raw.len() == 0 { break }
+                let line = trim_line_ending(raw)
+                if line.starts_with("[crop@full_canvas ") { needs_canvas = true }
+                let stripped = line.trim()
+                let eq = stripped.find_byte_in(0, stripped.len(), '=')
+                let has_sep = eq < stripped.len()
+                let key = if has_sep { stripped[0..eq].clone() } else { stripped.clone() }
+                let value = if has_sep { stripped[eq + 1..stripped.len()].clone() } else { "" }
+                let vtrim = value.trim()
+                if key == "frame" && proj_rf_parse_digits(vtrim) is .Some(done) {
+                    if frames < done && done < total { proj_rf_emit_progress(done, total) }
+                    frames = done
+                } else if !has_sep || !proj_rf_is_identifier(key) {
+                    diagnostics.push(stripped.clone())
+                }
+            }
+            .Err(-2i64) => continue,
+            .Err(_) => break,
+        }
+    }
+    wait_done = true
+    let status = proj_os_proc_wait(child.pid, -1i32, 0u32).to_i64()
+    let detail = proj_rf_diag_detail(diagnostics.view_of())
+    ProjRfRunOutcome {
+        spawn_failed: false, spawn_message: "", status: status, frames: frames,
+        needs_canvas: needs_canvas, detail: detail, progress_done: [],
+    }
+}
+
 /// Runs FFmpeg for callers such as `mux.blood` that only need completion or failure.
 priv fn proj_rf_run(args: [str], total: i64, progress: bool, stage_parent: str)
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { ProjError } {

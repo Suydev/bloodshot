@@ -562,6 +562,31 @@ priv fn proj_rf_render_args(project: PJson, media: [ProjMediaMetadata], out: str
     args
 }
 
+/// Streaming variant of `proj_rf_render` that emits FFmpeg progress lines live as frames complete.
+priv fn render_ffmpeg_live(project: PJson, media: [ProjMediaMetadata], out: str, start: i64,
+    end_arg: i64, codec: str, audio_arg: bool, quality: i64, keyframes: i64)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, Host } fails { ProjError } {
+    let end = end_arg
+    let audio = audio_arg
+    if codec == "png" {
+        end = start + 1
+        audio = false
+    }
+    let total = end - start
+    let stage_parent = proj_sv_parent(out)
+    let args = proj_rf_render_args(project, media, out, start, end, codec,
+        audio, quality, keyframes, true)?
+    let first = run_ffmpeg_stream_outcome(args.view_of(), total, stage_parent)?
+    if !first.spawn_failed && first.status != 0 && first.needs_canvas && first.frames == 0 {
+        let args2 = proj_rf_render_args(project, media, out, start, end, codec,
+            audio, quality, keyframes, false)?
+        let second = run_ffmpeg_stream_outcome(args2.view_of(), total, stage_parent)?
+        proj_rf_finish_run(second, total, true)?
+    } else {
+        proj_rf_finish_run(first, total, true)?
+    }
+}
+
 /// Exact `render.render`: write [start, end) through FFmpeg, retrying non-direct after a crop miss.
 priv fn proj_rf_render(project: PJson, media: [ProjMediaMetadata], out: str, start: i64,
     end_arg: i64, codec: str, audio_arg: bool, quality: i64, progress: bool, keyframes: i64)

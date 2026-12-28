@@ -140,6 +140,85 @@ priv fn proj_metal_emit_progress(done: i64, total: i64) needs { std.sys.Stdio } 
     std.sys.Stdio.eprintln("{\"event\":\"progress\",\"done\":${done},\"total\":${total}}")
 }
 
+priv fn trim_line_ending(raw: str) -> str {
+    let end = raw.len()
+    if end > 0 && raw.byte(end - 1) == '\n' { end -= 1 }
+    if end > 0 && raw.byte(end - 1) == '\r' { end -= 1 }
+    if end == raw.len() { raw } else { raw[0..end].clone() }
+}
+
+priv fn consume_metal_render_line(line: str, start: i64, end: i64, total: i64, frame_hashes: bool,
+    progress: bool, mut pixels: str, mut hashes: Vec<str>, mut lines: Vec<str>)
+    needs { std.sys.Stdio } fails { ProjError } {
+    if frame_hashes && line.starts_with("frame-format ") {
+        let frame_fmt = proj_metal_frame_format(line)
+        if frame_fmt is .Some(p) {
+            proj_require(hashes.len() == 0u64, "frame-hashes", "invalid native frame format")?
+            pixels = p.clone()
+        } else {
+            fail proj_problem("invalid", "frame-hashes", "invalid native frame format")
+        }
+        return
+    }
+    if frame_hashes && line.starts_with("frame-sha256 ") {
+        let parsed = proj_metal_parse_hash_line(line)
+        if parsed is .Some(pair) {
+            let (n, tok) = pair
+            let idx = start + hashes.len().to_i64()
+            proj_require(n == idx && idx < end && (hashes.len() > 0u64 || tok != "repeat"),
+                         "frame-hashes", "invalid encoder frame receipt")?
+            if tok == "repeat" {
+                hashes.push(hashes[hashes.len() - 1u64].clone())
+            } else {
+                hashes.push(tok.clone())
+            }
+        } else {
+            fail proj_problem("invalid", "frame-hashes", "invalid encoder frame receipt")
+        }
+        return
+    }
+    if !proj_metal_is_backtrace(line) {
+        let stripped = proj_metal_strip(line)
+        proj_metal_tail_push(mut lines, stripped)
+    }
+    if progress {
+        if proj_metal_progress_frame(line) is .Some(n) {
+            if 0 < n && n < total { proj_metal_emit_progress(n, total) }
+        }
+    }
+}
+
+priv fn run_metal_render_stream(args: [str], start: i64, end: i64, total: i64, frame_hashes: bool,
+    progress: bool, mut pixels: str, mut hashes: Vec<str>, mut lines: Vec<str>) -> i64
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, Host } fails { ProjError } {
+    let argv = proj_os_runner_argv(args)
+    let prog = if argv.len() > 0 { argv[0].clone() } else { "bloodshot" }
+    let child = match proj_os_proc_spawn_merged(argv.view_of(), "", []) {
+        .Ok(c) => c,
+        .Err(_) => fail proj_failed("cannot run $prog"),
+    }
+    proj_os_fd_close(child.stdin_fd)
+    let wait_done = false
+    defer {
+        proj_os_fd_close(child.stdout_fd)
+        if !wait_done { let _ = proj_os_proc_wait(child.pid, 0i32, 2u32) }
+    }
+    loop {
+        match proj_os_fd_readline(child.stdout_fd, -1i32, 65536u64) {
+            .Ok(raw) => {
+                if raw.len() == 0 { break }
+                let line = trim_line_ending(raw)
+                consume_metal_render_line(line, start, end, total, frame_hashes, progress,
+                    mut pixels, mut hashes, mut lines)?
+            }
+            .Err(-2i64) => continue,
+            .Err(_) => break,
+        }
+    }
+    wait_done = true
+    proj_os_proc_wait(child.pid, -1i32, 0u32).to_i64()
+}
+
 /// Check one full Metal schedule using the same native compiler as render and preview.
 priv fn proj_metal_preflight(doc: PJson, media: [ProjMediaMetadata], children: [ProjChildComp], linear: bool) -> PJson
     needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { ProjError } {
@@ -241,52 +320,23 @@ priv fn proj_metal_render_pins(project: PJson, media: [ProjMediaMetadata], child
             fail proj_delegate("live stream-plate/take render bridge")
         }
     }
-    let ran = proj_metal_run_merged(["_project-render", plan_path.clone(), pictures.clone()])?
     let hashes: Vec<str> = []
     let pixels = "bgra8"
     let lines: Vec<str> = []
     let total = end - start
-    let raw_lines = ran.stdout.lines()
-    for li in 0..raw_lines.len() {
-        let line = raw_lines[li]
-        if frame_hashes && line.starts_with("frame-format ") {
-            let frame_fmt = proj_metal_frame_format(line)
-            if frame_fmt is .Some(p) {
-                proj_require(hashes.len() == 0u64, "frame-hashes", "invalid native frame format")?
-                pixels = p.clone()
-            } else {
-                fail proj_problem("invalid", "frame-hashes", "invalid native frame format")
-            }
-            continue
+    let exit_code: i64 = if progress {
+        run_metal_render_stream(["_project-render", plan_path.clone(), pictures.clone()],
+            start, end, total, frame_hashes, true, mut pixels, mut hashes, mut lines)?
+    } else {
+        let ran = proj_metal_run_merged(["_project-render", plan_path.clone(), pictures.clone()])?
+        let raw_lines = ran.stdout.lines()
+        for li in 0..raw_lines.len() {
+            consume_metal_render_line(raw_lines[li], start, end, total, frame_hashes, false,
+                mut pixels, mut hashes, mut lines)?
         }
-        if frame_hashes && line.starts_with("frame-sha256 ") {
-            let parsed = proj_metal_parse_hash_line(line)
-            if parsed is .Some(pair) {
-                let (n, tok) = pair
-                let idx = start + hashes.len().to_i64()
-                proj_require(n == idx && idx < end && (hashes.len() > 0u64 || tok != "repeat"),
-                             "frame-hashes", "invalid encoder frame receipt")?
-                if tok == "repeat" {
-                    hashes.push(hashes[hashes.len() - 1u64].clone())
-                } else {
-                    hashes.push(tok.clone())
-                }
-            } else {
-                fail proj_problem("invalid", "frame-hashes", "invalid encoder frame receipt")
-            }
-            continue
-        }
-        if !proj_metal_is_backtrace(line) {
-            let stripped = proj_metal_strip(line)
-            proj_metal_tail_push(mut lines, stripped)
-        }
-        if progress {
-            if proj_metal_progress_frame(line) is .Some(n) {
-                if 0 < n && n < total { proj_metal_emit_progress(n, total) }
-            }
-        }
+        proj_runner_exit_code(ran.status)
     }
-    if proj_runner_exit_code(ran.status) != 0 {
+    if exit_code != 0 {
         let joined = proj_rf_join(lines.view_of(), "\n")
         let msg = if joined.len() == 0 { "Metal render failed" } else { joined }
         fail proj_problem("metal_render", "render", msg)

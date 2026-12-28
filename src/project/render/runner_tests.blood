@@ -125,3 +125,26 @@ test "project.render: spills oversized filter_complex graphs and cleans up temp 
         assert std.sys.Fs.list(root)?.len() == 0u64
     }
 }
+
+test "project: run_ffmpeg_stream_outcome streams progress and captures merged stderr diagnostics" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio, Host } {
+        let root = std.sys.Fs.resolve(".")?
+        let ok_args: Vec<str> = [
+            "ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error", "-nostats",
+            "-progress", "pipe:1", "-f", "lavfi", "-i", "color=c=black:s=16x16:r=10:d=0.2",
+            "-frames:v", "2", "-f", "null", "-",
+        ]
+        let ok = run_ffmpeg_stream_outcome(ok_args.view_of(), 2, root)?
+        assert !ok.spawn_failed && ok.status == 0 && ok.frames == 2
+        assert ok.progress_done.len() == 0u64
+
+        let bad_args: Vec<str> = [
+            "ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error",
+            "-f", "lavfi", "-i", "color=c=black:s=16x16:r=10:d=0.1",
+            "-vf", "no_such_bloodshot_filter", "-f", "null", "-",
+        ]
+        let bad = run_ffmpeg_stream_outcome(bad_args.view_of(), 1, root)?
+        assert !bad.spawn_failed && bad.status != 0
+        assert bad.detail.len() > 0u64
+    }
+}

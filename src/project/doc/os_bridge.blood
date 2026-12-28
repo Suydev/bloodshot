@@ -394,6 +394,20 @@ priv fn proj_os_proc_spawn(argv: [str], cwd: str, env_kv: [str], stderr_path: st
     })
 }
 
+/// Spawn a child with piped stdin and stderr merged into piped stdout (flag bit 4) for live line streaming.
+priv fn proj_os_proc_spawn_merged(argv: [str], cwd: str, env_kv: [str]) -> Result<ProjOsChild, i64> needs { Host } {
+    let ab = proj_os_join_nul(argv)
+    let eb = proj_os_join_nul(env_kv)
+    let fb: buf<i32> = std.buf.filled<i32>(4, -1i32)
+    let fsl: [i32] = std.buf.slice_mut<i32>(mut fb, 0, 4)
+    let pid = Host.project_proc_spawn(ab.view_of(), cwd, eb.view_of(), "", 4u32, mut fsl)
+    if pid < 0 { return .Err(pid) }
+    let fro: [i32] = std.buf.slice<i32>(fb, 0, 4)
+    .Ok(ProjOsChild {
+        pid: pid, stdin_fd: fro[0], stdout_fd: fro[1], plate_fd: fro[2], take_fd: fro[3],
+    })
+}
+
 /// Wait for a spawned child (`kill_mode`: 0=wait, 1=kill on timeout, 2=kill now).
 /// Returns 0..255 exit code, `-(100+sig)` if signaled, `-1` still running, `-2` error.
 priv fn proj_os_proc_wait(pid: i64, timeout_ms: i32, kill_mode: u32) -> i32 needs { Host } {

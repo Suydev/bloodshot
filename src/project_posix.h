@@ -501,14 +501,17 @@ static inline int64_t bs_proj_proc_spawn(const uint8_t *argv_b, uint64_t argv_n,
     }
     if ((sock_flags & 1u) && socketpair(AF_UNIX, SOCK_STREAM, 0, bk) != 0) { rc_err = errno; goto fail; }
     if ((sock_flags & 2u) && socketpair(AF_UNIX, SOCK_STREAM, 0, tk) != 0) { rc_err = errno; goto fail; }
-    err_fd = open(errp ? errp : "/dev/null", O_WRONLY | O_CREAT | O_TRUNC, 0600);
-    if (err_fd < 0) { rc_err = errno; goto fail; }
+    bool merge_err = (sock_flags & 4u) != 0u;
+    if (!merge_err) {
+        err_fd = open(errp ? errp : "/dev/null", O_WRONLY | O_CREAT | O_TRUNC, 0600);
+        if (err_fd < 0) { rc_err = errno; goto fail; }
+    }
     pid_t pid = fork();
     if (pid < 0) { rc_err = errno; goto fail; }
     if (pid == 0) {
         (void)signal(SIGPIPE, SIG_DFL);
         if (dup2(in_p[0], STDIN_FILENO) < 0 || dup2(out_p[1], STDOUT_FILENO) < 0 ||
-            dup2(err_fd, STDERR_FILENO) < 0) {
+            dup2(merge_err ? out_p[1] : err_fd, STDERR_FILENO) < 0) {
             bs_proj_write_errno(exec_p[1], errno);
             _exit(126);
         }

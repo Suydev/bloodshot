@@ -258,9 +258,13 @@ priv fn proj_dispatch_render(args: [str]) -> str
         }
         stats_raw = proj_metal_render_pins(pjson_clone(doc), val.media.view_of(),
             val.children.view_of(), val.pins, staged, opts)?
+    } else if a.progress {
+        render_ffmpeg_live(pjson_clone(doc), val.media.view_of(), staged.clone(), start, end,
+            codec.clone(), audio, quality, keyframes ?? 0)?
+        stats_raw = .None
     } else {
         proj_rf_render(pjson_clone(doc), val.media.view_of(), staged.clone(), start, end,
-            codec.clone(), audio, quality, a.progress, keyframes ?? 0)?
+            codec.clone(), audio, quality, false, keyframes ?? 0)?
         stats_raw = .None
     }
     let stats: PJson = PJson.Null

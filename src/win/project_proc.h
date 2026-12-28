@@ -589,11 +589,13 @@ static inline int64_t bs_proj_proc_spawn(const uint8_t *argv_b, uint64_t argv_n,
     if ((rc = bs_proj_make_pipe(PIPE_ACCESS_OUTBOUND, GENERIC_READ, true, 262144u, &tpx_p, &tpx_c)))
       goto fail;
   }
-  if (!(err_c = bs_proj_open_stderr(err_b, err_n, &rc))) goto fail;
+  bool merge_err = (sock_flags & 4u) != 0u;
+  if (!merge_err && !(err_c = bs_proj_open_stderr(err_b, err_n, &rc))) goto fail;
   if (!(env_blk = bs_proj_build_env(envv, ec, bk_c, tqr_c, tpx_c, &rc))) goto fail;
 
   HANDLE extra[3] = {bk_c, tqr_c, tpx_c};
-  if ((rc = bs_proj_launch_suspended(cmd, cwd, env_blk, in_c, out_c, err_c, extra, 3u,
+  if ((rc = bs_proj_launch_suspended(cmd, cwd, env_blk, in_c, out_c,
+                                     merge_err ? out_c : err_c, extra, 3u,
                                      &proc, &thread, &job)))
     goto fail;
 
