@@ -178,7 +178,7 @@ typeface.
 - `setup` stops with a clear message if Clang is older than 19, FFmpeg is older than 8.0, or
   `glslc` is missing. Before, you found out later from an unclear build or render error.
 - `./scripts/bloodshot frames` finds the arm64 ImageMagick headers.
-- `./scripts/bloodshot check` passes on the Spark, with all 2,693 tests.
+- `./scripts/bloodshot check` passes on the Spark, with all 2,714 tests.
 - `./scripts/bloodshot check` gives each test 600 seconds on Linux, as it does on macOS. On a
   first run, compiling shaders pushed four tests past the old 30 second limit.
 - `bloodshot update` no longer offers the x86-64 build to an arm64 machine. There is no
@@ -191,11 +191,11 @@ typeface.
   settings, which upstream hasn't built for the GPU on Linux.
 - **`split_glass` only works on thin glass.** On solid glass it has no effect, so reflections stay noisier. Use
   more samples.
-- **Meshes that change shape are limited.** `DynamicMesh3D` and `Patch3D` take at most 256 vertices
-  and 512 triangles on Linux, the mesh has to be the last one, and it can't be used with
-  `begin_shutter`. The way round is one fixed mesh per frame, which is how
-  [aperitivo](../src/examples/studies/aperitivo.blood) does its ripples: 449 meshes, all on the ray tracing
-  cores.
+- **Only one mesh can change shape in a scene.** Use `Patch3D`, with up to 2,097,152 vertices. It has to be the
+  last mesh, and it can't be used with `begin_shutter`. `DynamicMesh3D` doesn't work on Linux at any size: it
+  stops with `sampled pose must replace the entire final mesh`. For several, add one fixed mesh per frame,
+  which is how [aperitivo](../src/examples/studies/aperitivo.blood) does its ripples: 449 meshes, all on the
+  ray tracing cores.
 - **Chinese, Japanese and Korean text draws as boxes.** On Linux, `pkg/ui` falls back only to
   DejaVu Sans or Noto Sans, whatever other fonts are installed.
 - **The viewer window is untested.** `./scripts/view` builds, but the test machine had no display.
@@ -213,7 +213,7 @@ typeface.
   share a single copy of FFmpeg and wgpu-native.
   After pulling a change to `scripts/patches/`, run `./scripts/linux-arm64-setup.sh --force`
   there. An older copy still works, but may lack ray tracing.
-- **Newer upstream changes.** This fork includes upstream up to `df9398c` (28 December 2026).
+- **Newer upstream changes.** This fork includes upstream up to `34aee4e` (28 December 2026).
   For later ones, merge `dev` from `https://github.com/anomalyco/bloodshot`, then rerun
   `setup`.
 - **Your own FFmpeg.** Set `BLOODSHOT_FFMPEG_ROOT` to a prefix with `include/`, `lib/` and `bin/`.
