@@ -178,7 +178,7 @@ typeface.
 - `setup` stops with a clear message if Clang is older than 19, FFmpeg is older than 8.0, or
   `glslc` is missing. Before, you found out later from an unclear build or render error.
 - `./scripts/bloodshot frames` finds the arm64 ImageMagick headers.
-- `./scripts/bloodshot check` passes on the Spark, with all 2,692 tests.
+- `./scripts/bloodshot check` passes on the Spark, with all 2,693 tests.
 - `./scripts/bloodshot check` gives each test 600 seconds on Linux, as it does on macOS. On a
   first run, compiling shaders pushed four tests past the old 30 second limit.
 - `bloodshot update` no longer offers the x86-64 build to an arm64 machine. There is no
@@ -213,7 +213,7 @@ typeface.
   share a single copy of FFmpeg and wgpu-native.
   After pulling a change to `scripts/patches/`, run `./scripts/linux-arm64-setup.sh --force`
   there. An older copy still works, but may lack ray tracing.
-- **Newer upstream changes.** This fork includes upstream up to `8f83c9d` (28 December 2026).
+- **Newer upstream changes.** This fork includes upstream up to `c3a7d1a` (28 December 2026).
   For later ones, merge `dev` from `https://github.com/anomalyco/bloodshot`, then rerun
   `setup`.
 - **Your own FFmpeg.** Set `BLOODSHOT_FFMPEG_ROOT` to a prefix with `include/`, `lib/` and `bin/`.
