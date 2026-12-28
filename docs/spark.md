@@ -149,6 +149,9 @@ these materials run the same shader as before.
 `celadon` renders at the same speed as before these fixes. In four stills, at most 437 of 2 million pixels
 changed, each by 1 of 255 levels, so its frame hashes are different.
 
+[Path tracer bugs found on the DGX Spark](spark-issues.md) has the evidence for each of these bugs, and
+what still needs testing on a Mac.
+
 ### Monospace and serif text
 
 On Ubuntu, [fonts-linux.conf](../scripts/fonts-linux.conf) resolved `monospace` and `serif` to
