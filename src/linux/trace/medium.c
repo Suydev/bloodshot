@@ -371,6 +371,7 @@ static Box exact_mesh_bounds(const Bank *bank, uint32_t mesh_id) {
 
 static bool is_analytic_null_box(const Object *o, const Bank *bank, V bmin, V bmax) {
   const BsMatExt *ext = o->ext;
+  if (pt_is_holdout(&o->m) || pt_alpha_binding(&o->m) != 0.f) return false;
   if (ext->dielectric_priority != 0u || ext->matte_group != 0u) return false;
   if ((((uint32_t)o->m.origin.w >> 1u) & 255u) != 0u) return false;
   const Span sp = bank->meshes[o->mesh].span;
@@ -442,7 +443,7 @@ const char *pt_mediums_attach(World *w, const Scene *s) {
       const Object *o = &w->objects[i];
       if (o->m.finish.w != BS_DRAW_INSTANCE || !o->ext || !o->ext->medium_id) continue;
       const bool overrides_shell = o->m.medium.w != 1.f &&
-          (peak(o->m.medium.xyz) > 0.f || o->m.optic.w > 0.f || peak(o->m.scatter.xyz) > 0.f ||
+          (peak(o->m.medium.xyz) > 0.f || pt_scatter_rate(&o->m) > 0.f || peak(o->m.scatter.xyz) > 0.f ||
            (!o->m.pbr.y && peak(o->m.emit.xyz) > 0.f) ||
            o->m.base.x != 1.f || o->m.base.y != 1.f || o->m.base.z != 1.f);
       if (o->ext->dielectric_priority > 0u || overrides_shell) { active = true; break; }
@@ -521,76 +522,6 @@ static inline void hetero_to_local_ray(const Object *o, float time, V origin, V 
   *ld_out = project(inv, dir);
 }
 
-static inline bool null_box_span(const Object *o, V bmin, V bmax, V origin, V dir,
-                                 float time, float t_min, float t_max,
-                                 float *out0, float *out1) {
-  V lo_p, ld;
-  hetero_to_local_ray(o, time, origin, dir, &lo_p, &ld);
-  float enter = t_min, exit_t = t_max;
-  for (int a = 0; a < 3; ++a) {
-    if (fabsf(ld[a]) < 1.e-12f) {
-      if (lo_p[a] <= bmin[a] || lo_p[a] >= bmax[a]) return false;
-      continue;
-    }
-    const float inv = 1.f / ld[a];
-    const float ta = (bmin[a] - lo_p[a]) * inv, tb = (bmax[a] - lo_p[a]) * inv;
-    enter = hi(enter, lo(ta, tb));
-    exit_t = lo(exit_t, hi(ta, tb));
-  }
-  if (!(exit_t > enter)) return false;
-  *out0 = enter;
-  *out1 = exit_t;
-  return true;
-}
-
-static bool next_null_box_seg(const World *w, V origin, V dir, uint32_t mask, float time,
-                              float cur_t, float t_end,
-                              uint32_t *out_inst, float *out_t0, float *out_t1) {
-  if (!(t_end > cur_t)) return false;
-  const uint32_t n = w->null_vol_count;
-  const PtNullVol *entries = w->null_vols;
-  if (n == 1u) {
-    const uint32_t inst = entries[0].inst;
-    const Object *o = &w->objects[inst];
-    if (mask == Primary && ((uint32_t)o->m.origin.w & 1u) == 0u) return false;
-    if (!null_box_span(o, entries[0].bmin, entries[0].bmax, origin, dir, time,
-                       cur_t, t_end, out_t0, out_t1))
-      return false;
-    *out_inst = inst;
-    return true;
-  }
-  for (uint32_t pass = 0u; pass < 2u; ++pass) {
-    bool have = false;
-    uint32_t best_inst = 0u;
-    float best_enter = -1.f, best_exit = t_end, next_enter = t_end;
-    for (uint32_t k = 0u; k < n; ++k) {
-      const uint32_t inst = entries[k].inst;
-      const Object *o = &w->objects[inst];
-      if (mask == Primary && ((uint32_t)o->m.origin.w & 1u) == 0u) continue;
-      float s0, s1;
-      if (!null_box_span(o, entries[k].bmin, entries[k].bmax, origin, dir, time,
-                         0.f, t_end, &s0, &s1))
-        continue;
-      if (s1 <= cur_t) continue;
-      if (s0 <= cur_t) {
-        if (!have || s0 >= best_enter) {
-          have = true; best_inst = inst; best_enter = s0; best_exit = s1;
-        }
-      } else if (s0 < next_enter) {
-        next_enter = s0;
-      }
-    }
-    if (have) {
-      *out_inst = best_inst;
-      *out_t0 = cur_t;
-      *out_t1 = lo(best_exit, next_enter);
-      return *out_t1 > *out_t0;
-    }
-    if (!(next_enter < t_end)) return false;
-    cur_t = next_enter;
-  }
-  return false;
-}
 
 static inline bool inside_box(V p, V bmin, V bmax) {
   return p.x > bmin.x && p.y > bmin.y && p.z > bmin.z &&

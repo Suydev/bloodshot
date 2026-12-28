@@ -10,14 +10,16 @@ static inline bool pt_step_medium(
     const Material *inside,float dist,bool terminal,Net n,unsigned key,float fg,
     Ray *r,V *weight,V *sum,float *width,float *spread,float *min_alpha,
     V *last_gloss,bool *receiver,bool *fog_path,float *pdf,
-    V *last_lt_pos,V *last_lt_n,unsigned *mask) {
+    V *last_lt_pos,V *last_lt_n,unsigned *mask,PtLightGroups *lg) {
   float flight=dist;
   V sigma_a=inside->medium.xyz,sigma_s=inside->scatter.xyz;
   if (sigma_s.x!=sigma_s.y || sigma_s.y!=sigma_s.z) {
     V sigma_t=sigma_a+sigma_s,tr_d=exp3(-sigma_t*dist);
     if (peak(inside->emit.xyz)>0 && !inside->pbr.y) {
       V integral=(sigma_t>1.e-6f) ? (1-tr_d)/vmax(sigma_t,rgb(1.e-6f)) : rgb(dist);
-      *sum+=*weight*inside->emit.xyz*integral;
+      V em=*weight*inside->emit.xyz*integral;
+      *sum+=em;
+      pt_lg_add(lg,pt_light_group(inside),em);
     }
     if (terminal) {
       *weight*=tr_d;
@@ -41,11 +43,14 @@ static inline bool pt_step_medium(
       }
     }
   } else {
-    if (inside->optic.w>0) flight=lo(flight,-logf(draw(n,key+4))/inside->optic.w);
+    float sr=pt_scatter_rate(inside);
+    if (sr>0) flight=lo(flight,-logf(draw(n,key+4))/sr);
     V beer=exp3(-sigma_a*flight);
     if (peak(inside->emit.xyz)>0 && !inside->pbr.y) {
       V integral=(sigma_a>1.e-6f) ? (1-beer)/vmax(sigma_a,rgb(1.e-6f)) : rgb(flight);
-      *sum+=*weight*inside->emit.xyz*integral;
+      V em=*weight*inside->emit.xyz*integral;
+      *sum+=em;
+      pt_lg_add(lg,pt_light_group(inside),em);
     }
     *weight*=beer;
   }
@@ -71,7 +76,8 @@ static inline bool pt_step_thin(
     const World *w,const Object *o,const Surface *s,uint32_t hit_eb,float eff_ior,float dist,
     float time,Net n,unsigned key,unsigned depth,unsigned limit,uint32_t bounce,bool within,
     float width,float spread,Ray *r,V *weight,V *sum,unsigned *mask,V *last_gloss,
-    bool *receiver,bool *caustic,float *pdf,float *last_dist) {
+    bool *receiver,bool *caustic,float *pdf,float *last_dist,
+    bool *guide_chain,bool *guide_skip,PtLightGroups *lg) {
   const Material *m=&o->m;
   float ci=sat(fabsf(dot(r->d,s->frame.z))),ct,sw=m->surface.z;
   if (hit_eb&(1u<<BS_MAT_EXT_SPECULAR_WEIGHT))
@@ -89,7 +95,8 @@ static inline bool pt_step_thin(
   // Look for a lamp in the mirror first. Photons own the ones a receiver sees.
   V light;
   if (p>0 && !within && depth+1<limit && depth<4 && !(photons && *receiver) &&
-      pt_glint(w,(Ray){offset(s->p,s->geometric),mirror},time,n,depth,bounce,width,spread,&light)) {
+      pt_glint(w,(Ray){offset(s->p,s->geometric),mirror},time,n,depth,bounce,width,spread,&light,
+               lg,lg ? *weight*r_slab : rgb(0))) {
     *sum+=*weight*r_slab*light;
     p=0;
   }
@@ -100,6 +107,8 @@ static inline bool pt_step_thin(
     *last_gloss=rgb(1);
     if (photons) *caustic|=*receiver;
     else *receiver=false;
+    if (*guide_chain) *guide_skip=true;
+    *guide_chain=false;
     *pdf=0;
     return false;
   }
@@ -118,10 +127,11 @@ static inline bool pt_step_thin(
 static inline bool pt_step_glass(
     const World *w,const Object *o,const Surface *s,uint32_t hit_id,uint8_t hit_prio,
     uint32_t hit_eb,float eff_ior,float time,Net n,unsigned key,unsigned depth,
-    unsigned *limit,unsigned *crossed,uint32_t bounce,float width,float fg,
+    unsigned *thin_cross,unsigned *limit,uint32_t bounce,float width,float fg,
     PtMediumStack *media,const Material **inside,Ray *r,V *weight,V *sum,
     float *lambda,float *spread,float *min_alpha,unsigned *mask,
-    V *last_gloss,bool *receiver,bool *caustic,float *pdf) {
+    V *last_gloss,bool *receiver,bool *caustic,float *pdf,
+    bool *guide_chain,bool *guide_skip,PtLightGroups *lg) {
   const Material *m=&o->m;
   float ior=eff_ior;
   bool spectral=m->optic.z>0 && !*lambda;
@@ -156,6 +166,7 @@ static inline bool pt_step_glass(
       *caustic=true;
       *spread*=eta;
     }
+    if (tr_rough>0.06f) *guide_chain=false;
     float tr_alpha=hi(1.e-4f,tr_rough*tr_rough);
     *spread=hi(*spread,tr_alpha);
     if (fg>0.f) *min_alpha=pt_filter_glossy_alpha(*min_alpha,tr_alpha,fg);
@@ -170,7 +181,8 @@ static inline bool pt_step_glass(
       float chance=f<=1.e-6f && fabsf(eta-1)<1.e-4f ? 0 : f;
       V light;
       if (!*inside && depth+1<*limit && depth<4 &&
-          pt_glint(w,(Ray){offset(s->p,s->geometric),d},time,n,depth,bounce,width,*spread,&light)) {
+          pt_glint(w,(Ray){offset(s->p,s->geometric),d},time,n,depth,bounce,width,*spread,&light,
+                   lg,lg ? *weight*rho : rgb(0))) {
         *sum+=*weight*rho*light;
         chance=0;
       }
@@ -190,11 +202,51 @@ static inline bool pt_step_glass(
       }
     }
   }
-  // Equal indices do not bend or reflect, so this crossing is not a bounce.
-  if (transmit && w->nested_prio && fabsf(eta-1)<1.e-4f && *crossed<16u) { ++*crossed; ++*limit; }
-  if (!transmit) { *mask=bounce; *last_gloss=rgb(1); if (spectral) *lambda=0; }
-  if (!transmit && !tir) *receiver=false;
+  if (transmit) {
+    // Index-matched nested-dielectric transitions do not bend the ray; grant a
+    // bounded free crossing matching MetalRT.
+    if (w->nested_prio && fabsf(eta-1.f)<1.e-4f && *thin_cross<16u) { ++(*thin_cross); ++(*limit); }
+  } else {
+    *mask=bounce; *last_gloss=rgb(1); if (spectral) *lambda=0;
+    if (!tir) { *receiver=false; if (*guide_chain) *guide_skip=true; }
+    *guide_chain=false;
+  }
   *r=(Ray){offset(s->p,transmit ? -s->geometric : s->geometric),d};
   *pdf=0;
   return true;
+}
+
+// Primary-ray holdout matte: keep front media/mist and reveal only the supplied
+// backdrop plate (plus optional straight print ink), hiding emission and rear geometry.
+static inline V pt_holdout_backing(const World *w,const Material *m,Hit h,Ray r,Lens lens,
+                                   float time,float width,const float *bg,V weight,PtMedia *eye) {
+  V backing=(bg ? load3(bg) : rgb(0.f))*(1.f-m->lamp.x);
+  if (eye) eye->sky=weight*backing;
+  if (m->lamp.x>0.f) {
+    V ink=m->cone.xyz;
+    if (m->maps.x>0.f && !pt_is_sphere_hit(w,h.id)) {
+      Surface hs=pt_surface(w,h,r,time,width,(Axes){lens.right,lens.up,lens.fwd},true,false);
+      ink*=hs.base/vmax(m->base.xyz,rgb(1.e-5f));
+    }
+    backing+=negative(ink)*(m->lamp.x/hi(1.e-5f,w->c[BS_CAM_EXPOSURE]));
+  }
+  return backing;
+}
+
+// Mirror MetalRT's smoothCover test: forward denoiser/AOV guides through smooth
+// clear solid dielectrics, thin-wall glass, and optical shells; bumped, weathered,
+// normal-mapped, or frosted glass (transmission_roughness > 0.06) keeps its own.
+static inline bool pt_guide_smooth_cover(const World *w,const Object *o,const Surface *s,
+                                         uint32_t hit_eb,bool clear_glass,bool *bumped_out) {
+  if (!clear_glass) { *bumped_out=false; return false; }
+  const Material *m=&o->m;
+  float tr=m->finish.w==0 ? m->lamp.y : 0.f;
+  if (hit_eb&(1u<<BS_MAT_EXT_TRANSMISSION_ROUGHNESS))
+    tr=sat(pt_mask_apply1(w->maps,o->ext->slots[BS_MAT_EXT_TRANSMISSION_ROUGHNESS],tr,s->mask));
+  bool bumped=(m->maps.y>0.f && (m->detail.y>0.f || (hit_eb&(1u<<BS_MAT_EXT_NORMAL_STRENGTH)))) ||
+              m->finish.y>0.f || m->z.w>0.f ||
+              (o->ext && (o->ext->weather_flags&BS_WEATHER_MOTTLE) && o->ext->mottle[2]>0.f) ||
+              tr>0.06f;
+  *bumped_out=bumped;
+  return !bumped && (m->finish.w==BS_DRAW_OPTICAL_SHELL || m->finish.w==BS_DRAW_INSTANCE);
 }

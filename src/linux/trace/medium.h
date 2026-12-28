@@ -19,8 +19,13 @@ typedef struct {
   V *last_gloss;
   float *pdf, *last_dist;
   V *fire_share, *last_lt_pos, *last_lt_n;
-  bool *receiver, *caustic, *fog_path;
+  bool *receiver, *caustic, *fog_path, *guide_chain;
   unsigned *scatters, *limit;
+  float *fog_op;
+  PtMedia *eye;
+  PtLightGroups *lg;
+  float gone;
+  bool hazy;
 } PtMedPath;
 
 #pragma GCC visibility push(hidden)
