@@ -26,6 +26,39 @@ priv struct ProjectStyle {
     effects: Vec<CompiledProjectEffect>
 }
 
+/// On Windows, `pkg/ui`'s DirectWrite glyph atlas drops rasterized bitmaps wider or taller than
+/// 256 px (`GLYPH_MAX_PX`). Route large static text clips through the vector outline renderer so
+/// glyphs up to 1024 px draw instead of silently disappearing, and fail explicitly if a multi-line
+/// or overflowing clip would still exceed the atlas cap.
+priv fn windows_large_text_glyph(g: ProjectGenerator, rect: ui.Rect) -> Option<ProjectGlyph>
+    needs { TextHost } fails { Error } {
+    if !std.os.windows() || g.kind != "text" || g.text.len == 0 || g.size < 200.0 {
+        return .None
+    }
+    let single_line = !g.text.contains("\n")
+    let fallback_err = ""
+    if single_line {
+        let identity = ProjectGlyphSpec {
+            curves: [ProjectCurve {
+                name: "opacity",
+                keys: [ProjectTransformKey { at: 0, value: 1.0, ease: "linear" }],
+            }],
+        }
+        let compiled: Option<ProjectGlyph> = try { .Some(compile_project_glyph(identity, g, rect)?) } catch {
+            Error { detail, .. } => { fallback_err = detail; .None }
+        }
+        if compiled is .Some(out) { return .Some(out) }
+    }
+    let face = project_font_face(g) ?? ui.FACE_REGULAR
+    let ink = exact_ink(g.text, g.size, face)
+    if g.size > 256.0 || ink.height > 250.0 {
+        let suffix = if fallback_err.len > 0 { " ($fallback_err)" } else { "" }
+        fail err(ErrorKind.Cli,
+            "glyph exceeds the 256 px Windows text atlas cell; keep large single-line text within its box or use a vector text animator$suffix")
+    }
+    .None
+}
+
 priv fn project_style(c: ProjectClip, rect: ui.Rect, rate_num: u64, rate_den: u64, isolation: u32, grid_words: u64)
     -> ProjectStyle needs { std.sys.Fs, TextHost } fails { Error } {
     if c.effects.len() > 16 || (c.pin.is_some() && c.effects.len() == 16) {
@@ -55,6 +88,8 @@ priv fn project_style(c: ProjectClip, rect: ui.Rect, rate_num: u64, rate_den: u6
     if c.glyph is .Some(spec) {
         let .Some(g) = c.generator else { fail err(ErrorKind.Cli, "glyph: expected a text generator") }
         glyph = .Some(compile_project_glyph(spec, g, rect)?)
+    } else if c.generator is .Some(g) {
+        glyph = windows_large_text_glyph(g, rect)?
     }
     let particles: Option<ProjectEmitter> = match c.particles {
         .Some(e) => {

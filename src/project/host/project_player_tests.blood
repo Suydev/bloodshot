@@ -133,3 +133,25 @@ test "project player: project_scene binds EXR sequences and rejects out-of-range
         }
     }
 }
+
+test "project player: windows_large_text_glyph promotes large single-line text to outlines and rejects oversized multi-line" {
+    provide { TextHost } {
+        let rect = ui.Rect.new(0.0, 0.0, 1920.0, 800.0)
+        let small = ProjectGenerator { kind: "text", rgb: 0xffffffu32, alpha: 1.0, text: "T", size: 48.0, face: "bold" }
+        assert windows_large_text_glyph(small, rect)?.is_none()
+
+        let large = ProjectGenerator { kind: "text", rgb: 0xffffffu32, alpha: 1.0, text: "T", size: 400.0, face: "bold" }
+        let promoted = windows_large_text_glyph(large, rect)?
+        if std.os.windows() {
+            let .Some(g) = promoted else { assert false; return }
+            assert g.triangle_count() > 0u64
+
+            let multi = ProjectGenerator { kind: "text", rgb: 0xffffffu32, alpha: 1.0, text: "T\nT", size: 400.0, face: "bold" }
+            assert try { let _ = windows_large_text_glyph(multi, rect)?; false } catch {
+                Error { kind, detail } => kind is ErrorKind.Cli && detail.contains("256 px Windows text atlas")
+            }
+        } else {
+            assert promoted.is_none()
+        }
+    }
+}
