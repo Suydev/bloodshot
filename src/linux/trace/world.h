@@ -112,7 +112,7 @@ typedef struct {
   float fog_sun_inscatter,fog_anisotropy;
   Tree tree;
   bool panes,glass,dispersion,stellar,softboxes,nested_prio,med_analytic,med_tlas_nulls;
-  unsigned pilots;
+  unsigned pilots,solids;
   const Object *orbit;
   const Material *pilot;
   struct Fire *fire;

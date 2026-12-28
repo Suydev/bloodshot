@@ -43,6 +43,7 @@ fn path(lens0:Lens,p:vec2u,n:Net,time:f32,count:u32)->Sample {
     var mask=1u;
     var start=0.;
     var inside=none;
+    var media:Media;
     var lambda=0.;
     var caustic=false;
     var receiver=false;
@@ -212,6 +213,14 @@ fn path(lens0:Lens,p:vec2u,n:Net,time:f32,count:u32)->Sample {
         var frame=lens0.axes;
         if(depth>0u) {frame=basis(r.d);}
         var s=surface(hit,r,time,width,frame,depth==0u && mask==1u,depth<2u);
+        if(hasNested && m.medium.w>1. && m.media.w==0. && hidden(&media,hit.id,s.front)) {
+            leave(&media,hit.id);
+            inside=topmost(&media);
+            if(pdf>0.) {walked+=hit.t;}
+            if(crossed<16u) {crossed++;maxDepth++;}
+            r=Ray(offset(s.point,-s.geometric),r.d);
+            continue;
+        }
         if(m.medium.w<=1. && !(hasFiber && s.strand.y!=0.)) {
             let vn=validReflection(s.geometric,-r.d,s.axes[2]);
             s.axes=tangent(vn,s.axes[0],s.axes[1]);
@@ -245,7 +254,9 @@ fn path(lens0:Lens,p:vec2u,n:Net,time:f32,count:u32)->Sample {
         // integrate.c. An unconditioned re-test can kill *all* dark paths.
         var residual=draw(n,key+11u);
         let clear=select(0.,m.lamp.w,hasGlass && m.medium.w>1.);
-        let glass=hasGlass && m.medium.w>1. && (inside!=none || residual<clear);
+        var bound=inside!=none;
+        if(hasNested) {bound=clear>=1. || (bound && !s.front) || holds(&media,hit.id);}
+        let glass=hasGlass && m.medium.w>1. && (bound || residual<clear);
         if(depth==0u) {
             sample.normalZ=vec4f(s.axes[2],sample.normalZ.w);
             var ga=s.base;
@@ -278,7 +289,37 @@ fn path(lens0:Lens,p:vec2u,n:Net,time:f32,count:u32)->Sample {
                 }
                 ior+=m.optic.z*(1./sq(lambda)-1./sq(.5876));
             }
-            let eta=select(ior,1./ior,s.front || thin);
+            var eta=select(ior,1./ior,s.front || thin);
+            if(hasNested && !thin) {eta=relative(&media,hit.id,ior,s.front,lambda);}
+            let even=hasNested && abs(eta-1.)<1.e-4;
+            if(hasFrost && !thin && m.finish.w==0. && m.lamp.y>0.) {
+                let f=frosted(hit.id,s,r.d,eta,m.lamp.y,depth,
+                              vec3f(draw(n,key+8u),draw(n,key+9u),draw(n,key+7u)));
+                if(f.way==Lost) {break;}
+                weight*=f.gain;
+                if(f.way==Bent) {
+                    if(spectral) {
+                        var hero=vec3f(0);
+                        hero[band]=3.;
+                        weight*=hero;
+                    }
+                    if(s.front) {enter(&media,hit.id);} else {leave(&media,hit.id);}
+                    inside=topmost(&media);
+                    spread*=eta;caustic=true;
+                    if(even && crossed<16u) {crossed++;maxDepth++;}
+                } else {
+                    if(spectral) {lambda=0.;}
+                    if(f.way==Mirrored) {receiver=false;}
+                    mask=bounce;
+                    lastGloss=vec3f(1);
+                }
+                let alpha=max(1.e-4,m.lamp.y*m.lamp.y);
+                spread=max(spread,alpha);
+                if(fg>0.) {minAlpha=filterGlossyAlpha(minAlpha,alpha,fg);}
+                r=Ray(offset(s.point,select(s.geometric,-s.geometric,f.way==Bent)),f.d);
+                pdf=0.;
+                continue;
+            }
             let mu=-dot(s.axes[2],r.d);
             let ci=saturate(select(mu,abs(mu),thin));
             let ct=sqrt(saturate(1.-eta*eta*(1.-ci*ci)));
@@ -287,6 +328,7 @@ fn path(lens0:Lens,p:vec2u,n:Net,time:f32,count:u32)->Sample {
             if(ct>0. && m.film.x>0.) {rho=reflectance(hit.id,select(ct,ci,s.front || thin));}
             var tran=1.-rho;
             var chance=(rho.x+rho.y+rho.z)/3.;
+            if(even && chance<=1.e-6) {chance=0.;}
             var look=ct>0.;
             if(thin) {
                 // Both faces and every internal return in one event. Photons own
@@ -338,7 +380,11 @@ fn path(lens0:Lens,p:vec2u,n:Net,time:f32,count:u32)->Sample {
                     hero[band]=3.;
                     weight*=hero;
                 }
-                inside=select(none,hit.id,s.front);
+                if(hasNested) {
+                    if(s.front) {enter(&media,hit.id);} else {leave(&media,hit.id);}
+                    inside=topmost(&media);
+                    if(even && crossed<16u) {crossed++;maxDepth++;}
+                } else {inside=select(none,hit.id,s.front);}
                 spread*=eta;caustic=true;
             } else {
                 if(spectral) {lambda=0.;}

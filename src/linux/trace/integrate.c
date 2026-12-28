@@ -286,7 +286,7 @@ static inline __attribute__((always_inline)) V path(
             thin_cross<16u) { ++thin_cross; ++limit; }
         continue;
       }
-      if (!pt_step_glass(w,o,&s,h.id,hit_prio,hit_eb,eff_ior,time,n,key,depth,limit,bounce,
+      if (!pt_step_glass(w,o,&s,h.id,hit_prio,hit_eb,eff_ior,time,n,key,depth,&limit,&thin_cross,bounce,
                          width,fg,&media,&inside,&r,&weight,&sum,&lambda,&spread,&min_alpha,
                          &mask,&last_gloss,&receiver,&caustic,&pdf))
         break;

@@ -118,7 +118,7 @@ static inline bool pt_step_thin(
 static inline bool pt_step_glass(
     const World *w,const Object *o,const Surface *s,uint32_t hit_id,uint8_t hit_prio,
     uint32_t hit_eb,float eff_ior,float time,Net n,unsigned key,unsigned depth,
-    unsigned limit,uint32_t bounce,float width,float fg,
+    unsigned *limit,unsigned *crossed,uint32_t bounce,float width,float fg,
     PtMediumStack *media,const Material **inside,Ray *r,V *weight,V *sum,
     float *lambda,float *spread,float *min_alpha,unsigned *mask,
     V *last_gloss,bool *receiver,bool *caustic,float *pdf) {
@@ -167,9 +167,9 @@ static inline bool pt_step_glass(
     if (ct>0) {
       V rho=m->film.x>0 ? pt_film(m,s->front ? ci : ct) : rgb(f);
       f=(rho.x+rho.y+rho.z)/3.f;
-      float chance=f;
+      float chance=f<=1.e-6f && fabsf(eta-1)<1.e-4f ? 0 : f;
       V light;
-      if (!*inside && depth+1<limit && depth<4 &&
+      if (!*inside && depth+1<*limit && depth<4 &&
           pt_glint(w,(Ray){offset(s->p,s->geometric),d},time,n,depth,bounce,width,*spread,&light)) {
         *sum+=*weight*rho*light;
         chance=0;
@@ -190,6 +190,8 @@ static inline bool pt_step_glass(
       }
     }
   }
+  // Equal indices do not bend or reflect, so this crossing is not a bounce.
+  if (transmit && w->nested_prio && fabsf(eta-1)<1.e-4f && *crossed<16u) { ++*crossed; ++*limit; }
   if (!transmit) { *mask=bounce; *last_gloss=rgb(1); if (spectral) *lambda=0; }
   if (!transmit && !tir) *receiver=false;
   *r=(Ray){offset(s->p,transmit ? -s->geometric : s->geometric),d};

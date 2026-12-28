@@ -339,7 +339,6 @@ test "bloodshot.gpu: dielectric_priority resolves overlapping glass/water/ice/bu
 }
 
 test "bloodshot.gpu: 8-slot MediumStack preserves 5th-layer absorption across 8 nested slabs" {
-    if std.os.target_os() != 1u8 { return }
     provide { Host, std.sys.SystemStdio } {
         let g = Geometry3D {}
         let panel = g.add(Mesh3D.panel())

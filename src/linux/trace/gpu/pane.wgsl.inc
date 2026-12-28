@@ -40,7 +40,7 @@ fn clearShadows()->bool {
 fn visibilitySkipped(r:Ray,dist:f32,time:f32,first:f32,skip:u32)->vec4f {
     let end=dist*(1.-1./262144.);
     var start=first;var trans=vec3f(1);var skipped=0.;
-    var solidInst=none;var solidEntry=0.;var transHits=0u;
+    var media:Media;var entry=first;var transHits=0u;
     // A casing or transparent pane may hide a nearer opaque caster.
     let clearShadow=clearShadows();
     let mask=select(2u,nearestShadow,skip!=0u || clearShadow || (hasPane && cam.panes!=0u));
@@ -62,31 +62,41 @@ fn visibilitySkipped(r:Ray,dist:f32,time:f32,first:f32,skip:u32)->vec4f {
                 if(m.lamp.x>0.) {trans*=clearShare(m,r.o+h.t*r.d,ci,0.);}
             }
         } else if(hasGlass && m.finish.w==0. && (u32(m.offset.w)&512u)!=0u && m.medium.w>1. && m.lamp.w>0.) {
-            transHits+=1u;
-            if(transHits>8u) {return vec4f(0);}
-            let f0=sq((m.medium.w-1.)/(m.medium.w+1.));
             if(m.media.w>0.) {
-                var R=vec3f(f0);
+                transHits+=1u;
+                if(transHits>8u) {return vec4f(0);}
+                var R=vec3f(sq((m.medium.w-1.)/(m.medium.w+1.)));
                 if(m.film.x>0.) {R=reflectance(h.id,1.);}
                 R*=saturate(m.surface.z);
                 let T=exp(-m.medium.xyz*m.media.w);
                 let omR=vec3f(1.)-R;
                 trans*=((omR*omR)*T/max(vec3f(1.)-(R*R)*(T*T),vec3f(1.e-6)))*m.lamp.w;
             } else {
+                // The loss depends on what lies on the other side: liquid
+                // against glass reflects far less than liquid against air.
                 let fn_=face(h,time).normal;
-                let omc=1.-saturate(abs(dot(fn_,r.d)));
-                let F=min(f0+(1.-f0)*sq(sq(omc))*omc,.92);
-                trans*=1.-F;
-                if(dot(fn_,r.d)<=0.) {
-                    solidInst=h.id;
-                    solidEntry=h.t;
-                } else {
-                    let seg=select(max(0.,h.t-start),max(0.,h.t-solidEntry),solidInst==h.id);
-                    if(solidInst==h.id) {solidInst=none;}
-                    trans*=m.lamp.w;
-                    if(peak(m.medium.xyz)>0.) {trans*=exp(-m.medium.xyz*seg);}
-                    else {trans*=m.base.xyz;}
+                let front=dot(fn_,r.d)<=0.;
+                let skin=hidden(&media,h.id,front);
+                let eta=relative(&media,h.id,m.medium.w,front,0.);
+                if(!skin && abs(eta-1.)>=1.e-4) {
+                    transHits+=1u;
+                    if(transHits>8u) {return vec4f(0);}
+                    let f0=sq((eta-1.)/(eta+1.));
+                    let omc=1.-saturate(abs(dot(fn_,r.d)));
+                    trans*=1.-min(f0+(1.-f0)*sq(sq(omc))*omc,.92);
                 }
+                var body=topmost(&media);
+                if(body==none && !front) {body=h.id;}
+                if(body!=none) {trans*=exp(-objects[body].medium.xyz*max(0.,h.t-entry));}
+                if(front) {enter(&media,h.id);}
+                else {
+                    leave(&media,h.id);
+                    if(!skin) {
+                        trans*=m.lamp.w;
+                        if(peak(m.medium.xyz)<=0.) {trans*=m.base.xyz;}
+                    }
+                }
+                entry=h.t;
             }
         } else if(clearShadow && m.medium.w>1. && m.optic.z==0.) {
             let f0=sq((m.medium.w-1.)/(m.medium.w+1.));

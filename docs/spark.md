@@ -135,7 +135,18 @@ where noted, they apply to both the GPU and the CPU tracer.
 - **The `orb`, `comet_trail`, `shockwave` and `anamorphic_flare` stamps** never compiled on Linux.
   They do now, and a refused stamp says why.
 
-`celadon` renders at the same speed as before. In four stills, at most 437 of 2 million pixels
+### Nested and frosted glass
+
+- **Glass inside glass.** Liquid in a tumbler, ice in a drink or a bubble in a block now refracts,
+  tints and casts coloured shadows correctly on both tracers, without setting
+  `dielectric_priority`. Before, a ray remembered only the last surface it entered. Setting
+  `dielectric_priority` still works, but moves the scene to the slower CPU tracer.
+- **Frosted glass** (`transmission_roughness`) works on the GPU. Before, it rendered clear.
+
+In a test scene with both, the GPU and CPU pictures differ by 3 parts in a million. Scenes without
+these materials run the same shader as before.
+
+`celadon` renders at the same speed as before these fixes. In four stills, at most 437 of 2 million pixels
 changed, each by 1 of 255 levels, so its frame hashes are different.
 
 ### Monospace and serif text
@@ -156,19 +167,13 @@ typeface.
 
 ## Known limits
 
-- **`./scripts/bloodshot check` doesn't pass.** It stops at the test step with 2,482 of 2,491
-  tests passing. Every other step passes. The 9 failures also fail on the upstream version this
-  fork started from. Eight need features the Linux path tracer doesn't have:
-
-  | Missing on Linux | Failing tests | What you see | Workaround |
-  |---|---|---|---|
-  | Glass or liquid inside other glass | 5 | Wrong refraction and tint where they overlap | Set `dielectric_priority` on each material and `BLOODSHOT_TRACE=cpu` |
-  | Rough glass on the GPU | 1 | Frosted glass renders clear | `BLOODSHOT_TRACE=cpu` |
-  | Random-walk skin | 1 | No light through thin, backlit parts | None |
-  | `split_glass` | 1 | Reflections in panes stay noisier | More samples |
-
-  The ninth is a tuning difference. In temporal shots, the Linux denoiser leaves glossy
-  reflections slightly softer than the Mac's, and misses that test's limit by 6%.
+- **`./scripts/bloodshot check` doesn't pass.** It stops at the test step with 2,514 of 2,517
+  tests passing. Every other step passes. The 3 failures also fail on the upstream version this
+  fork started from:
+  - **Random-walk skin** isn't built for Linux, so no light comes through thin, backlit parts.
+  - **`split_glass`** has no effect on glass surfaces, so reflections stay noisier. Use more samples.
+  - **Glossy reflections in temporal shots** come out slightly softer than on the Mac. The Linux
+    denoiser is tuned differently, and misses that test's limit by 6%.
 - **Chinese, Japanese and Korean text draws as boxes.** On Linux, `pkg/ui` falls back only to
   DejaVu Sans or Noto Sans, whatever other fonts are installed.
 - **The viewer window is untested.** `./scripts/view` builds, but the test machine had no display.

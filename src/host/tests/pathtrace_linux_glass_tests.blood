@@ -1,0 +1,88 @@
+/// Glass inside glass and frosted glass on the wgpu path tracer, against the
+/// CPU tracer. Both follow the same sample streams, so the two pictures must
+/// agree pixel by pixel and not merely converge. Without a GPU both children
+/// take the same path.
+namespace bloodshot
+
+priv const LINUX_GLASS_SIZE: u32 = 96u32
+
+/// A tumbler of overlapping solids next to frosted and dispersive balls, with
+/// tinted sunlight on the floor through all of them.
+priv fn linux_glass_scene(frost: f32, abbe: f32) -> (Geometry3D, Scene3D) {
+    let g = Geometry3D {}
+    let panel = g.add(Mesh3D.panel())
+    let ball = g.add(Mesh3D.sphere(0.5, 3))
+    let block = g.add(Mesh3D.slab(v3(1.0, 1.0, 1.0), 0.0))
+    let s = Scene3D {}
+    s.begin(Camera3D { eye: v3(0.0, 1.5, 5.0), target: v3(0.0, 0.5, 0.0), focus_distance: 5.1, fov_y_deg: 34.0 },
+        Trace3D {
+            sample_key: .Some(61u64), spp: 32u32, bounces: 9u32, firefly_limit: 0.0
+            environment: v3(0.12, 0.15, 0.2)
+        })
+    s.instance(panel, Transform3D {}.pitch(-std.f32.PI * 0.5).scaled(12.0, 12.0, 1.0),
+        Material3D { albedo: v3(0.6, 0.55, 0.5), roughness: 0.8 })
+    // The liquid reaches into the wall on every side, as fluid meshes do.
+    s.instance(block, Transform3D.at(v3(-0.7, 0.62, 0.0)).yaw(0.5).scaled(1.1, 1.2, 1.1),
+        Material3D { ior: 1.52, transparent_shadows: true })
+    s.instance(block, Transform3D.at(v3(-0.7, 0.70, 0.0)).yaw(0.5).scaled(0.9, 1.1, 0.9),
+        Material3D { ior: 1.33, sigma_a: v3(0.2, 0.9, 1.6), transparent_shadows: true })
+    s.instance(ball, Transform3D.at(v3(-0.75, 0.7, 0.1)).scaled(0.7, 0.7, 0.7),
+        Material3D { ior: 1.31, transparent_shadows: true })
+    s.instance(ball, Transform3D.at(v3(-0.70, 0.75, 0.1)).scaled(0.3, 0.3, 0.3),
+        Material3D { ior: 1.05, transparent_shadows: true })
+    s.instance(ball, Transform3D.at(v3(0.55, 0.5, 0.4)),
+        Material3D { ior: 1.5, transmission_roughness: frost, sigma_a: v3(0.1, 0.3, 0.6) })
+    s.instance(ball, Transform3D.at(v3(1.35, 0.4, -0.2)).scaled(0.8, 0.8, 0.8), Material3D { ior: 1.6, abbe })
+    s.directional(panel, v3(0.3, -1.0, -0.4), 0.5, v3(3.0, 2.9, 2.7))
+    s.studio_light(panel, v3(-1.0, 3.5, 1.5), v3(1.0, 0.0, 0.0), v3(0.0, 0.5, 1.0), v3(9.0, 8.5, 7.5))
+    (move g, move s)
+}
+
+priv fn linux_glass_render(path: str) needs { Host, std.sys.Fs } fails { Error, std.sys.IoError } {
+    let out: Vec<u8> = []
+    for (frost, abbe) in [(0.0f32, 0.0f32), (0.3f32, 0.0f32), (0.3f32, 30.0f32)] {
+        let (g, s) = linux_glass_scene(frost, abbe)
+        linux_gpu_push(mut out, trace_size(g, s, LINUX_GLASS_SIZE, LINUX_GLASS_SIZE)?, LINUX_GLASS_SIZE, 0u32, LINUX_GLASS_SIZE)
+    }
+    std.sys.Fs.write(path, out)?
+}
+
+test "bloodshot.gpu: Linux nested and frosted glass match between the wgpu and CPU tracers" {
+    if std.os.target_os() != 0u8 { return }
+    provide { Host, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.SystemStdio } {
+        let role = std.sys.Env.var("BLOODSHOT_LINUX_GPU_OUT") ?? ""
+        if role.len() > 0 {
+            linux_glass_render(role)?
+            return
+        }
+        std.sys.Fs.make_dir_all("target") ?? ()
+        let exe = std.sys.Process.self_path()?
+        let log = linux_gpu_spawn(exe, "", "target/linux_glass_gpu.bin")?
+        linux_gpu_spawn(exe, "BLOODSHOT_TRACE=cpu", "target/linux_glass_cpu.bin")?
+        let a = linux_gpu_read("target/linux_glass_gpu.bin")?
+        let b = linux_gpu_read("target/linux_glass_cpu.bin")?
+        let count = LINUX_GLASS_SIZE.to_u64() * LINUX_GLASS_SIZE.to_u64()
+        assert a.len() == 12 * count && b.len() == a.len()
+        for shot in 0u64..3 {
+            let sum = 0.0f64
+            let gap = 0.0f64
+            let apart = 0u64
+            for i in (shot * count)..((shot + 1) * count) {
+                let far = false
+                for k in 0..3 {
+                    let x = a[4 * i + k]
+                    let y = b[4 * i + k]
+                    sum += y.to_f64()
+                    gap += (x - y).abs().to_f64()
+                    if (x - y).abs() > 0.02 * (y.abs() + 0.05) { far = true }
+                }
+                if far { apart += 1 }
+            }
+            std.sys.Stdio.eprintln("glass $shot: wgpu=${log.contains("trace: wgpu")} relative gap=${gap / sum} pixels apart=$apart/$count")
+            assert sum / count.to_f64() > 0.05
+            // Rounding at an edge may send one path elsewhere.
+            assert gap / sum < 0.0005
+            assert apart * 100 < count
+        }
+    }
+}

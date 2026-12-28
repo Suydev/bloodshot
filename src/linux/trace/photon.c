@@ -133,9 +133,13 @@ static void trace_photon(Focus *f,unsigned id,unsigned key,float time,float spre
     Surface s=pt_surface(w,h,ray,time,h.t*spread,basis(ray.d),false,false);
     uint8_t prio=w->nested_prio ? pt_obj_prio(o) : 0u;
     bool solid=w->nested_prio ? pt_obj_is_dielectric(o,prio) : m->medium.w>1;
+    int32_t body=(int32_t)h.id;
+    // Each face of a pane is its own object. Leave through the one we entered.
+    for (int i=media.n-1;i>=0 && m->finish.w==-4 && !s.front;i--)
+      if (w->objects[media.id[i]].m.finish.w==-4) { body=media.id[i]; break; }
     if (solid && w->nested_prio && m->media.w==0.f &&
-        pt_medium_false_boundary(&media,(int32_t)h.id,prio,s.front)) {
-      inside=pt_medium_step(w->objects,&media,(int32_t)h.id,prio,s.front);
+        pt_medium_false_boundary(&media,body,prio,s.front)) {
+      inside=pt_medium_step(w->objects,&media,body,prio,s.front);
       if (skips<16u) { ++skips; ++limit; }
       ray=(Ray){offset(s.p,-s.geometric),ray.d};
       continue;
@@ -178,7 +182,7 @@ static void trace_photon(Focus *f,unsigned id,unsigned key,float time,float spre
       flux*=v3(spectrum->red[lane],spectrum->green[lane],spectrum->blue[lane]);
     }
     float ior=m->optic.z>0 ? m->medium.w+m->optic.z*(1/sq(lambda)-1/sq(.5876f)) : m->medium.w;
-    float eta=w->nested_prio ? pt_medium_eta(w->objects,&media,(int32_t)h.id,prio,ior,s.front,lambda)
+    float eta=w->nested_prio ? pt_medium_eta(w->objects,&media,body,prio,ior,s.front,lambda)
                               : (s.front ? 1/ior : ior);
     float ci=sat(-dot(s.frame.z,ray.d)),ct;
     float loss=fresnel(ci,eta,&ct);
@@ -187,7 +191,7 @@ static void trace_photon(Focus *f,unsigned id,unsigned key,float time,float spre
       flux*=(1-loss)*(s.front ? m->lamp.w : 1);
       ray=(Ray){offset(s.p,-s.geometric),unit(eta*ray.d+(eta*ci-ct)*s.frame.z)};
       through|=!seen;
-      inside=w->nested_prio ? pt_medium_step(w->objects,&media,(int32_t)h.id,prio,s.front)
+      inside=w->nested_prio ? pt_medium_step(w->objects,&media,body,prio,s.front)
                             : (s.front ? m : NULL);
     }
   }

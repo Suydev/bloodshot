@@ -586,6 +586,7 @@ const char *pt_world(World *w,Scene *s,const float *c) {
     if (kind==BS_DRAW_REGOLITH && m->medium.w<=1) w->orbit=o;
     if (kind==BS_DRAW_PLUME) w->pilot=m;
     w->glass|=m->medium.w>1;
+    w->solids+=m->medium.w>1 && !m->media.w && (kind==BS_DRAW_INSTANCE || kind==BS_DRAW_OPTICAL_SHELL);
     if (o->ext && o->ext->dielectric_priority>0u) {
       w->nested_prio=true;
       if (m->medium.w==1.f && m->media.w==0.f) w->glass=true;
@@ -619,6 +620,8 @@ const char *pt_world(World *w,Scene *s,const float *c) {
     }
   }
   if (sp_clouds) pt_spheres_attach(w,s,&sweep);
+  // Two solids may overlap or nest. Track every one a ray is inside, not just the last.
+  if (w->solids>1) w->nested_prio=true;
   if (s->mat_ext || s->mediums) {
     const char *merr=pt_mediums_attach(w,s);
     if (merr) { free(boxes); return merr; }
