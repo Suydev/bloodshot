@@ -1,0 +1,48 @@
+/// The spatial denoiser filters what is in focus one way and what is blurred
+/// another. The change from one to the other must not show as a line.
+namespace bloodshot
+
+/// How rough each band of four rows is: the mean squared step between neighbours,
+/// over the band's own brightness. The middle of the frame only, clear of its edges.
+priv fn focus_seam_grain(px: Vec<f32>, size: u32) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for band in 2u32..size / 4u32 - 2u32 {
+        let step = 0.0f32
+        let light = 0.0f32
+        for y in 4u32 * band..4u32 * band + 4u32 {
+            for x in 8u32..size - 8u32 {
+                let i = (4u32 * (y * size + x) + 1u32).to_u64()
+                step += (px[i] - px[i + 4]) * (px[i] - px[i + 4])
+                light += px[i] * px[i]
+            }
+        }
+        out.push(step / light)
+    }
+    out
+}
+
+test "bloodshot.gpu: the denoiser leaves no seam where a floor runs out of focus" {
+    provide { Host } {
+        let g = Geometry3D {}
+        let panel = g.add(Mesh3D.panel())
+        let s = Scene3D {}
+        let cam = Camera3D {
+            eye: v3(0.0, 2.6, 5.0), target: v3(0.0, 0.0, 0.0), focus_distance: 5.6, fov_y_deg: 40.0, lens_radius: 0.04
+        }
+        s.begin_shutter(cam, cam, Trace3D {
+            sample_key: .Some(5u64), spp: 16u32, bounces: 2u32, denoise_passes: 2u32, coverage_filter: 0.62
+            firefly_limit: 0.0, environment: v3(0.0, 0.0, 0.0)
+        })
+        s.instance(panel, Transform3D {}.pitch(-std.f32.PI * 0.5).scaled(40.0, 40.0, 1.0),
+            Material3D { albedo: v3(0.6, 0.6, 0.6), roughness: 1.0 })
+        // A wide, near lamp, so that every pixel is noisy.
+        s.studio_light(panel, v3(0.0, 3.0, 0.0), v3(4.0, 0.0, 0.0), v3(0.0, 0.0, 4.0), v3(2.0, 2.0, 2.0))
+        let grain = focus_seam_grain(trace_size(g, s, 128u32, 128u32)?, 128u32)
+        let worst = 0.0f32
+        for i in 1..grain.len() {
+            worst = std.f32.max(worst, std.f32.max(grain[i] / grain[i - 1], grain[i - 1] / grain[i]))
+        }
+        // A plain switch between the two rules gives 2.7.
+        assert worst < 2.0
+    }
+}

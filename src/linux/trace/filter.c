@@ -228,7 +228,16 @@ static void smooth_row(void *ptr,unsigned row_idx) {
     if (g[x].id==UINT32_MAX-1) { smooth_pixel(f,y,x,true,1.f); continue; }
     if (pupil>0 && g[x].id!=UINT32_MAX) {
       float blur=smooth(.45f,2.4f,pupil*fabsf(1/hi(.0001f,g[x].z)-inv_focus));
-      if (blur>0) { smooth_pixel(f,y,x,true,blur); continue; }
+      if (blur>=1) { smooth_pixel(f,y,x,true,1.f); continue; }
+      if (blur>0) {
+        // Cross over between the two rules: a plain switch leaves a seam where focus runs out.
+        V4 *to=f->to+(size_t)y*width+x;
+        smooth_pixel(f,y,x,false,1.f);
+        V4 sharp=*to;
+        smooth_pixel(f,y,x,true,1.f);
+        *to=sharp+(*to-sharp)*blur;
+        continue;
+      }
     }
     smooth_pixel(f,y,x,false,1.f);
   }

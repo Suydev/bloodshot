@@ -2,7 +2,7 @@
 
 Bugs in upstream Bloodshot that this fork fixes, with the evidence for each. None is reported
 upstream at the moment. We filed the first seven on 27 December 2026 as anomalyco/bloodshot #365 to
-#371 and withdrew them the same day. We found the eighth later. All need a Mac test before we file them.
+#371 and withdrew them the same day. We found the other two later. All need a Mac test before we file them.
 
 ## Before filing one upstream
 
@@ -31,16 +31,18 @@ Tested on a DGX Spark (Ubuntu 24.04.5, NVIDIA GB10, driver 580.196.07) with wgpu
 | 7a | Glass inside glass | Fails on both | Fixed in #362 (CPU) and #378 (GPU), except in `transparent_shadows`, which still fails on both | Fixed | Not tested |
 | 7b | Frosted glass renders clear | Fails on the GPU | Fixed in #378 | Fixed | Not tested |
 | 8 | 16-bit PNGs load too bright | Same code, not run | Fails on both | Fixed | Not tested |
+| 9 | Denoiser leaves a line where a surface runs out of focus | Same code, not run | Fails on both | Fixed | Not tested, but probably fails |
 
 "Both" means the GPU (wgpu) and the CPU (`BLOODSHOT_TRACE=cpu`) tracer.
 
 Upstream's #378 and #385 credit #365 to #371, although we had withdrawn them. #378's author says its fixes
-bring Linux in line with macOS. Where upstream has a fix, this fork now uses it. **Left to report: 8, and the rest
-of 5 and 7a.**
+bring Linux in line with macOS. Where upstream has a fix, this fork now uses it. **Left to report: 8, 9, and
+the rest of 5 and 7a.**
 
 **No row has been tested on a Mac.** From reading the source, the Mac should be fine: its path tracer is
-separate code (`src/mac/`) that has a step for each case. The exception is the light leak in 2, which
-depends on Apple's own ray tracing. Our fixes for these bugs are all in `src/linux/`, which Macs don't build.
+separate code (`src/mac/`) that has a step for each case. The exceptions are the light leak in 2, which
+depends on Apple's own ray tracing, and 9, where the Mac's shader makes the same switch. Our fixes for
+these bugs are all in `src/linux/`, which Macs don't build.
 
 We also haven't tried another Linux machine. Bugs marked "both" also happen on the CPU tracer, so
 they probably aren't specific to the Spark's GPU.
@@ -56,7 +58,7 @@ T=src/host/tests
 set --
 for f in pathtrace_thin pathtrace_telephoto pathtrace_restir gpu_gfx gpu_mac_hardening \
          pathtrace_shutter pathtrace_groom pathtrace_nested pathtrace_optics \
-         pathtrace_photon pathtrace_rough_glass image_png16; do
+         pathtrace_photon pathtrace_rough_glass image_png16 pathtrace_focus_seam; do
   set -- "$@" --only $T/${f}_tests.blood
 done
 set -- "$@" --only src/host/image/flash_limit_tests.blood
@@ -67,9 +69,9 @@ EOF
 git clone https://github.com/bitfrost/bloodshot-spark
 git clone https://github.com/anomalyco/bloodshot bloodshot-upstream
 
-# 1. Unmodified upstream, plus the test it lacks (bug 8)
+# 1. Unmodified upstream, plus the tests it lacks (bugs 8 and 9)
 cd bloodshot-upstream
-cp ../bloodshot-spark/src/host/tests/image_png16_tests.blood src/host/tests/
+cp ../bloodshot-spark/src/host/tests/{image_png16,pathtrace_focus_seam}_tests.blood src/host/tests/
 ./scripts/bloodshot setup
 bash ../mac-test.sh 2>&1 | tee ../mac-upstream.log
 
@@ -80,7 +82,7 @@ bash ../mac-test.sh 2>&1 | tee ../mac-fork.log
 ./scripts/bloodshot pictures 2>&1 | tee ../mac-pictures.log
 ```
 
-On the Spark, the fork runs 70 tests here and all pass. The count can differ on
+On the Spark, the fork runs 71 tests here and all pass. The count can differ on
 upstream. Copy the results into the macOS column above.
 
 ## The bugs
@@ -203,3 +205,19 @@ Bloodshot writes 16-bit PNGs with sRGB values and no colour tag. On Linux, libpn
 that for linear light and brightens it. Mid-grey, 128, loads as 186. This affects stills, `bloodshot qa`
 on 16-bit frames, and 16-bit textures embedded in a model. In upstream's test, `qa` counts 4 flashes a
 second in frames that were just limited to 2.
+
+### 9. A line where a surface runs out of focus
+
+`pathtrace_focus_seam_tests.blood`. Found while making
+[aperitivo](../src/examples/studies/aperitivo.blood), as a straight line across a frosted coaster.
+
+The denoiser's last pass has one rule for what is in focus and another for what is blurred. A pixel that is
+only just out of focus gets the second rule at almost no strength, so that pass leaves it nearly
+unfiltered, next to a neighbour that got the first rule in full. Points at the same depth line up on a flat
+surface, so the change shows as a line, and it moves with the camera.
+
+On a noisy floor in the test, the grain jumps 2.7 times from one band of four rows to the next. The limit is 2.
+The fix runs both rules in between and blends them, in `filter.c` and `denoise.wgsl.inc`.
+
+**This one is probably not a Linux bug.** The Mac's `pathtrace_resolve.metal.inc` makes the same switch
+(`blur>0`). We haven't changed it, because we can't test it.

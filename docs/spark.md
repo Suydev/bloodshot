@@ -135,6 +135,8 @@ These are still fixed only here:
 
 - **16-bit PNGs without a colour tag**, which is how Bloodshot writes them, loaded too bright, both as
   stills and as textures embedded in a model. Mid-grey, 128, came back as 186.
+- **The denoiser left a line across flat surfaces** where they ran out of focus: grain on one side,
+  smooth on the other. It now blends the two.
 - **A refused stamp says why.** Before, it failed without a message.
 
 ### Nested and frosted glass
@@ -175,7 +177,7 @@ typeface.
 
 ## Known limits
 
-- **`./scripts/bloodshot check` doesn't pass.** It stops at the test step with 2,580 of 2,582
+- **`./scripts/bloodshot check` doesn't pass.** It stops at the test step with 2,593 of 2,595
   tests passing. Every other step passes. The 2 failures also fail on the upstream version this
   fork started from:
   - **Random-walk skin** isn't built for Linux, so no light comes through thin, backlit parts.
@@ -185,6 +187,11 @@ typeface.
   (`alpha_map`), `holdout` and light-group exports, which upstream hasn't built for the GPU on Linux.
 - **`split_glass` only works on thin glass.** On solid glass it has no effect, so reflections stay noisier. Use
   more samples.
+- **Meshes that change shape are limited.** `DynamicMesh3D` and `Patch3D` take at most 256 vertices
+  and 512 triangles on Linux, the mesh has to be the last one, and it can't be used with
+  `begin_shutter`. The way round is one fixed mesh per frame, which is how
+  [aperitivo](../src/examples/studies/aperitivo.blood) does its ripples: 449 meshes, all on the ray tracing
+  cores.
 - **Chinese, Japanese and Korean text draws as boxes.** On Linux, `pkg/ui` falls back only to
   DejaVu Sans or Noto Sans, whatever other fonts are installed.
 - **The viewer window is untested.** `./scripts/view` builds, but the test machine had no display.
@@ -202,7 +209,7 @@ typeface.
   share a single copy of FFmpeg and wgpu-native.
   After pulling a change to `scripts/patches/`, run `./scripts/linux-arm64-setup.sh --force`
   there. An older copy still works, but may lack ray tracing.
-- **Newer upstream changes.** This fork includes upstream up to `4559965` (27 December 2026).
+- **Newer upstream changes.** This fork includes upstream up to `7f54693` (27 December 2026).
   For later ones, merge `dev` from `https://github.com/anomalyco/bloodshot`, then rerun
   `setup`.
 - **Your own FFmpeg.** Set `BLOODSHOT_FFMPEG_ROOT` to a prefix with `include/`, `lib/` and `bin/`.

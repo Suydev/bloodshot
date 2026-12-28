@@ -165,9 +165,10 @@ fn denoise(@builtin(global_invocation_id) id:vec3u) {
     // f.coverage is already zero except in the last pass without history.
     var edge=key.id==none-1u;
     var coverage=select(0.,f.coverage,edge);
+    var blur=0.;
     if(!edge && f.pupil>0. && key.id!=none) {
-        let blur=smoothstep(.45,2.4,f.pupil*abs(1./max(.0001,surfaces[p].z)-f.focus));
-        if(blur>0.) {edge=true;coverage=f.coverage*blur;}
+        blur=smoothstep(.45,2.4,f.pupil*abs(1./max(.0001,surfaces[p].z)-f.focus));
+        if(blur>=1.) {edge=true;coverage=f.coverage;}
     }
     var out=array<vec4f,2>(source[2u*p],source[2u*p+1u]);
     if(edge && coverage>0.) {
@@ -176,6 +177,11 @@ fn denoise(@builtin(global_invocation_id) id:vec3u) {
     }
     // Polished and clear surfaces take the wide steps only to filter coverage.
     if(!edge && !(surfaces[p].rough<0. && f.step>=4 && !(f.coverage>0.))) {out=surface(p,at);}
-    if(f.last!=0u) {result[p]=out[0]+out[1];}
+    if(f.last!=0u) {
+        // Cross over between the two rules: a plain switch leaves a seam where focus runs out.
+        let sharp=out[0]+out[1];
+        if(blur>0. && !edge) {result[p]=mix(sharp,silhouette(p,at,f.coverage),blur);}
+        else {result[p]=sharp;}
+    }
     else {result[2u*p]=out[0];result[2u*p+1u]=out[1];}
 }
