@@ -45,3 +45,19 @@ test "bloodshot.gpu: telephoto triangle hits at z=0.4 stay free of self-intersec
         assert t_lo > 0.90 && t_lo > 0.95 * t_hi
     }
 }
+
+test "bloodshot.gpu: light does not leak through the diagonal of an opaque panel" {
+    provide { Host } {
+        let g = Geometry3D {}
+        let panel = g.add(Mesh3D.panel())
+        for a in [0.4f32, 0.5f32] {
+            let s = Scene3D {}
+            s.begin(Camera3D { eye: v3(0.0, 0.0, 200.0), target: v3(0.0, 0.0, 0.0), focus_distance: 200.0, fov_y_deg: 0.4 },
+                Trace3D { sample_key: .Some(7u64), spp: 64u32, bounces: 1u32, firefly_limit: 0.0, environment: v3(100.0, 100.0, 100.0) })
+            s.instance(panel, Transform3D {}.yaw(a).pitch(0.7 * a).scaled(4.0, 4.0, 1.0),
+                Material3D { albedo: v3(0.0, 0.0, 0.0), roughness: 1.0, base_ior: 1.0 })
+            let px = trace_size(g, s, 256u32, 256u32)?
+            for i in 0..65536u64 { assert px[4u64 * i] < 0.1 }
+        }
+    }
+}
