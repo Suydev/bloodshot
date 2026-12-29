@@ -1,0 +1,167 @@
+#!/usr/bin/env bash
+# Path-tracer speed and picture-quality gate for one built film. Renders fixed frames with the
+# current BLOODSHOT_* settings, prints the median ms per frame and compares the stills with
+# high-spp references and with a baseline run. Run `./scripts/trace-gate --help`.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+SSIM_DROP=0.002 DE_RISE=0.1 SHARP_LO=0.95 SHARP_HI=1.05
+
+usage() {
+  cat <<'EOF'
+Usage:
+  ./scripts/trace-gate ref    BIN DIR --at F1,F2,.. [--spp N] [-- FILM ARGS]
+  ./scripts/trace-gate run    BIN DIR --at F1,F2,.. [--ref DIR] [--baseline DIR] [--crops FILE] [--repeat N] [-- FILM ARGS]
+  ./scripts/trace-gate motion BIN DIR --from F --count N [--fps N] [--baseline DIR] [-- FILM ARGS]
+  ./scripts/trace-gate score  DIR --ref DIR [--baseline DIR] [--crops FILE]
+
+ref     one process per frame at --spp samples (default 512); finished frames are kept.
+run     every frame --repeat times (default 3) in one process after a warm-up frame, then score.
+motion  consecutive frames, then the shimmer of `qa --flicker`. Shimmer includes real motion, so
+        only compare runs of the same frames.
+score   compare an existing run again without rendering.
+
+Settings are the engine's own variables: BLOODSHOT_SPP=8 BLOODSHOT_DENOISE=oidn ./scripts/trace-gate run ..
+Frames are bare video frame numbers (141,318). FILM ARGS go to the film, e.g. -- --set passes=0.
+A --crops line is `FRAME NAME x0,y0,x1,y1` in pixels: sharp detail such as text, scored as the
+high-pass energy ratio to the reference. BLOODSHOT_GPU_LOCK=FILE holds that lock while rendering.
+
+Limits against --baseline, for each frame: SSIM at most 0.002 lower; delta E00 mean and p95 at most
+0.1 higher; crop sharpness 0.95-1.05, or no further from 1 than the baseline; shimmer no higher.
+Exit 1 when a limit fails, 2 on wrong usage.
+EOF
+}
+die() { echo "trace-gate: $*" >&2; exit 2; }
+locked() {
+  if [[ -n "${BLOODSHOT_GPU_LOCK:-}" ]]; then flock "$BLOODSHOT_GPU_LOCK" "$@"; else "$@"; fi
+}
+num() { grep -o "\"$1\":-\{0,1\}[0-9.]*" "$2" | head -1 | cut -d: -f2; }
+median() { sort -n | awk '{v[NR]=$1} END {if (NR) printf "%.1f", NR%2 ? v[(NR+1)/2] : (v[NR/2]+v[NR/2+1])/2}'; }
+
+cmd="${1:-}"
+case "$cmd" in
+  ref|run|motion|score) shift ;;
+  -h|--help) usage; exit 0 ;;
+  *) usage >&2; exit 2 ;;
+esac
+bin=""
+if [[ "$cmd" != score ]]; then
+  bin="${1:-}"; shift || true
+  [[ -x "$bin" ]] || die "no film binary at '$bin'"
+  bin="$(cd "$(dirname "$bin")" && pwd)/$(basename "$bin")"
+fi
+dir="${1:-}"; shift || true
+[[ -n "$dir" && "$dir" != -* ]] || die "missing output directory"
+at="" spp=512 ref="" base="" crops="" repeat=3 from="" count="" fps=30
+while (( $# )); do
+  [[ "$1" == -- ]] && { shift; break; }
+  (( $# > 1 )) || die "$1 needs a value"
+  case "$1" in
+    --at) at="${2//f/}" ;; --spp) spp="$2" ;; --ref) ref="$2" ;; --baseline) base="$2" ;;
+    --crops) crops="$2" ;; --repeat) repeat="$2" ;; --from) from="${2#f}" ;; --count) count="$2" ;; --fps) fps="$2" ;;
+    *) die "unknown option $1" ;;
+  esac
+  shift 2
+done
+film_args=("$@")
+mkdir -p "$dir"
+cd "$ROOT"
+
+# Prints one table row per frame and a verdict; writes DIR/scores.tsv.
+score() {
+  local frame crop name box spec png
+  local -a frames=()
+  for png in "$dir"/f*.png; do
+    frame="$(basename "$png" .png)"; frame="${frame#f}"
+    if [[ -f "$ref/f$frame.png" ]]; then frames+=("$frame"); fi
+  done
+  (( ${#frames[@]} )) || die "no frame of $dir has a reference in $ref"
+  ./scripts/measure --help >/dev/null 2>&1 || true
+  for frame in "${frames[@]}"; do
+    spec=""
+    if [[ -n "$crops" ]]; then
+      spec="$(awk -v f="$frame" '$1==f {printf "%spx:%s:%s", n++ ? ";" : "", $2, $3}' "$crops")"
+    fi
+    ./scripts/measure compare "$ref/f$frame.png" "$dir/f$frame.png" --json ${spec:+--patches "$spec"} > "$dir/f$frame.json" &
+  done
+  wait
+  : > "$dir/scores.tsv"
+  for frame in "${frames[@]}"; do
+    [[ -s "$dir/f$frame.json" ]] || die "measure failed on frame $frame"
+    printf '%s\tssim\t%s\n%s\tde_mean\t%s\n%s\tde_p95\t%s\n' "$frame" "$(num ssim "$dir/f$frame.json")" \
+      "$frame" "$(num delta_e00_mean "$dir/f$frame.json")" "$frame" "$(num delta_e00_p95 "$dir/f$frame.json")"
+    if [[ -n "$crops" ]]; then
+      while read -r crop name box; do
+        [[ "$crop" == "$frame" ]] || continue
+        printf '%s\tsharp:%s\t%s\n' "$frame" "$name" \
+          "$(grep -o "\"name\":\"$name\"[^}]*" "$dir/f$frame.json" | grep -o '"hp_ratio":[0-9.]*' | cut -d: -f2)"
+      done < "$crops"
+    fi
+  done >> "$dir/scores.tsv"
+  local prior=/dev/null
+  if [[ -n "$base" ]]; then prior="$base/scores.tsv"; [[ -s "$prior" ]] || die "baseline $base has no scores.tsv"; fi
+  awk -F'\t' -v drop="$SSIM_DROP" -v rise="$DE_RISE" -v lo="$SHARP_LO" -v hi="$SHARP_HI" -v prior="$prior" '
+    function off(x) { return x<1 ? 1-x : x-1 }
+    BEGIN { while ((getline < prior)>0) b[$1 "\t" $2]=$3 }
+    {
+      k=$1 "\t" $2; bad=0; has=(k in b); kind=$2; sub(/:.*/,"",kind); sum[kind]+=$3; n[kind]++
+      if (has && kind=="ssim") bad=$3<b[k]-drop-1e-9
+      else if (has && kind!="sharp") bad=$3>b[k]+rise+1e-9
+      else if (kind=="sharp") bad=($3<lo || $3>hi) && !(has && off($3)<=off(b[k]))
+      if (bad) { fails++; if (!worst[$1]++) order[++m]=$1 }
+      printf "  f%-6s %-16s %9s %s%s\n",$1,$2,$3,has ? "baseline " b[k] : "",bad ? "  FAIL" : ""
+    }
+    END {
+      printf "mean ssim %.4f, delta_e00 mean %.3f, p95 %.3f",sum["ssim"]/n["ssim"],sum["de_mean"]/n["de_mean"],sum["de_p95"]/n["de_p95"]
+      if (n["sharp"]) printf ", sharpness %.3f",sum["sharp"]/n["sharp"]
+      printf "\n%s\n",fails ? "gate: FAIL (" fails " limits)" : "gate: PASS"
+      exit fails ? 1 : 0
+    }' "$dir/scores.tsv"
+}
+
+case "$cmd" in
+  ref)
+    [[ -n "$at" ]] || die "ref needs --at"
+    for frame in ${at//,/ }; do
+      [[ -s "$dir/f$frame.png" ]] && continue
+      part="$dir/part-$frame"
+      BLOODSHOT_SPP="$spp" locked "$bin" --stills "$part" --at "f$frame" --json ${film_args[@]+"${film_args[@]}"} >/dev/null
+      mv "$part/f$frame.png" "$dir/f$frame.png"
+      rm -rf "$part"
+      echo "reference f$frame at $spp spp" >&2
+    done
+    ;;
+  run)
+    [[ -n "$at" ]] || die "run needs --at"
+    rm -f "$dir"/f*.png "$dir"/f*.json "$dir/scores.tsv"
+    list="f${at//,/,f}" picks="f${at%%,*}"
+    for (( i=0; i<repeat; i++ )); do picks+=",$list"; done
+    locked "$bin" --stills "$dir" --at "$picks" --json ${film_args[@]+"${film_args[@]}"} > "$dir/timing.json" 2> "$dir/stderr.txt" ||
+      { cat "$dir/stderr.txt" >&2; exit 1; }
+    ms="$(grep -o '"read_ns":[0-9]*' "$dir/timing.json" | tail -n +2 | awk -F: '{print $2/1e6}' | median)"
+    echo "$ms" > "$dir/ms.txt"
+    echo "median $ms ms per frame"
+    if [[ -n "$ref" ]]; then score; fi
+    ;;
+  motion)
+    [[ -n "$from" && -n "$count" ]] || die "motion needs --from and --count"
+    rm -f "$dir"/f*.png
+    picks=""
+    for (( i=0; i<count; i++ )); do picks+="${picks:+,}f$((from+i))"; done
+    locked "$bin" --stills "$dir" --at "$picks" --json ${film_args[@]+"${film_args[@]}"} > "$dir/timing.json" 2> "$dir/stderr.txt" ||
+      { cat "$dir/stderr.txt" >&2; exit 1; }
+    # Zero-padded names keep the frames in order for qa.
+    for (( i=0; i<count; i++ )); do mv "$dir/f$((from+i)).png" "$dir/$(printf 'f%06d.png' $((from+i)))"; done
+    ./scripts/bloodshot qa --frames "$dir" --fps "$fps" --flicker --json > "$dir/flicker.json" 2>/dev/null || true
+    shimmer="$(num shimmer_mean "$dir/flicker.json")"
+    [[ -n "$shimmer" ]] || die "qa wrote no shimmer for $dir"
+    printf 'shimmer mean %s, worst frame %s, worst tile %s' "$shimmer" "$(num shimmer_max "$dir/flicker.json")" "$(num worst_tile_shimmer "$dir/flicker.json")"
+    if [[ -n "$base" ]]; then
+      was="$(num shimmer_mean "$base/flicker.json")"
+      [[ -n "$was" ]] || die "baseline $base has no flicker.json"
+      printf ', baseline %s, tile %s\n' "$was" "$(num worst_tile_shimmer "$base/flicker.json")"
+      awk -v a="$shimmer" -v b="$was" 'BEGIN {print a<=b ? "gate: PASS" : "gate: FAIL"; exit a<=b ? 0 : 1}'
+    else echo; fi
+    ;;
+  score) [[ -n "$ref" ]] || die "score needs --ref"; score ;;
+esac
