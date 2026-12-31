@@ -2,6 +2,14 @@
 # Example resolution, incremental rebuild detection, compilation, warmup, and test runner.
 # Sourced by scripts/bloodshot.
 
+# Blood 0.0.23 links through a pinned stage beside the output, which needs NTFS
+# FileIdInfo; exFAT returns EPERM. Stage under BLOODSHOT_STAGE_ROOT when set.
+build_stage() {
+  local root="${BLOODSHOT_STAGE_ROOT:-$ROOT/target}"
+  mkdir -p "$root"
+  mktemp -d "$root/$1.XXXXXX"
+}
+
 resolve_example() {
   local raw="${1:-}"
   if [[ -z "$raw" ]]; then
@@ -214,7 +222,7 @@ compile_example() (
   # incremental build/object caches warm (`--frozen` skips writing receipts and misses
   # every cache; a preceding `load .` uses a separate store).
   # Private to this subshell. Bash 3.2 can unwind locals before EXIT on a failed substitution.
-  stage="$(mktemp -d "$ROOT/target/.compile.XXXXXX")"
+  stage="$(build_stage .compile)"
   trap 'rm -rf "$stage"; release_compiler_lock' EXIT
   : > "$stage/started"
   if [[ $cmd == frames ]]; then frames_workspace; fi
@@ -265,7 +273,7 @@ build_tool() {
     if is_exec_file "$bin" && [[ ! "$ROOT/tools" -nt "$bin" ]] && ! inputs_changed "$bin" "${inputs[@]}"; then
       exit 0
     fi
-    stage="$(mktemp -d "$ROOT/target/.compile.XXXXXX")"
+    stage="$(build_stage .compile)"
     trap 'rm -rf "$stage"; release_compiler_lock' EXIT
     : > "$stage/started"
     "$BLOOD" build "tools.${name}.main" -o "$stage/tool-${name}"
@@ -293,7 +301,7 @@ build_varispeed() (
     echo "bloodshot: no C compiler for scripts/project/varispeed.c (set CC)" >&2
     exit 1
   fi
-  stage="$(mktemp -d "$ROOT/target/.compile.XXXXXX")"
+  stage="$(build_stage .compile)"
   trap 'rm -rf "$stage"; release_compiler_lock' EXIT
   local -a runtime=(-lm)
   # The MSVC CRT has libm but not the compiler helpers for signed 128-bit clocks.
