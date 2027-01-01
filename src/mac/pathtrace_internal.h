@@ -169,7 +169,7 @@ typedef struct {
         bool lit, active, analyticBoxes, tlasNulls;
     } mediums;
 } BsTrace;
-enum { BsPassRevealWords = 20, BsRevealOff = 0, BsRevealMax = 8 };
+enum { BsPassRevealWords = 20, BsRevealOff = 0, BsRevealMax = 7 };
 
 typedef struct {
     simd_float4 x, y, z, origin, base, emit, medium, finish;
