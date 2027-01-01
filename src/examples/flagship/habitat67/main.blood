@@ -1,0 +1,542 @@
+/// Habitat 67 — One Bolt Left (high-poly realistic). 60 s vertical film.
+/// 354 detailed concrete modules in three stepped clusters beside the Saint Lawrence River,
+/// golden-hour light, roof gardens, sky streets, crane, Pip the pigeon, the spare gold bolt
+/// and the key ring payoff.
+namespace bloodshot.habitat67
+
+priv fn v(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
+
+// ───────────────────────── module geometry ─────────────────────────
+
+/// Concrete shell: 11.7 m long (X) × 3.0 m high (Y) × 5.3 m deep (Z), origin at bottom centre.
+priv fn module_concrete() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    // main shell (slightly bevelled)
+    bloodshot.Mesh3D.push_beveled_box(mut m, v(11.7, 3.0, 5.3), 0.06, 2u64, bloodshot.Transform3D.at(v(0.0, 1.5, 0.0)))
+    // roof slab lip + floor band
+    bloodshot.Mesh3D.push_box(mut m, v(-5.95, 2.96, -2.75), v(5.95, 3.08, 2.75), 0.5)
+    bloodshot.Mesh3D.push_box(mut m, v(-5.9, 0.0, -2.7), v(5.9, 0.14, 2.7), 0.5)
+    // vertical facade seams (front +Z face) — 6 thin ribs
+    for i in 0..7u64 {
+        let x = -5.1 + i.to_f32() * 1.7
+        bloodshot.Mesh3D.push_box(mut m, v(x - 0.035, 0.15, 2.66), v(x + 0.035, 2.95, 2.70), 1.0)
+    }
+    // horizontal string course at sill height
+    bloodshot.Mesh3D.push_box(mut m, v(-5.85, 0.95, 2.64), v(5.85, 1.02, 2.71), 1.0)
+    // end walls side ribs (X faces)
+    bloodshot.Mesh3D.push_box(mut m, v(5.82, 0.15, -2.5), v(5.88, 2.95, -2.42), 1.0)
+    bloodshot.Mesh3D.push_box(mut m, v(-5.88, 0.15, -2.5), v(-5.82, 2.95, -2.42), 1.0)
+    // form-tie holes: small dark recesses (4 per long side)
+    for i in 0..4u64 {
+        let x = -4.0 + i.to_f32() * 2.7
+        bloodshot.Mesh3D.push_box(mut m, v(x - 0.05, 1.45, 2.68), v(x + 0.05, 1.55, 2.72), 1.0)
+    }
+    m
+}
+
+/// Glazing band on the river facade (+Z).
+priv fn module_glass() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    bloodshot.Mesh3D.push_box(mut m, v(-4.9, 1.08, 2.655), v(4.9, 2.55, 2.685), 1.0)
+    // side glazing
+    bloodshot.Mesh3D.push_box(mut m, v(5.83, 1.08, -1.9), v(5.86, 2.55, 1.9), 1.0)
+    m
+}
+
+/// Dark metal mullions, balcony rail and door frame.
+priv fn module_frame() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    for i in 0..9u64 {
+        let x = -4.9 + i.to_f32() * 1.225
+        bloodshot.Mesh3D.push_box(mut m, v(x - 0.035, 1.05, 2.69), v(x + 0.035, 2.58, 2.73), 1.0)
+    }
+    // top & bottom frame rails
+    bloodshot.Mesh3D.push_box(mut m, v(-4.95, 2.55, 2.69), v(4.95, 2.62, 2.73), 1.0)
+    bloodshot.Mesh3D.push_box(mut m, v(-4.95, 1.03, 2.69), v(4.95, 1.10, 2.73), 1.0)
+    // balcony rail on the roof edge (front +Z): posts + top rail
+    for i in 0..11u64 {
+        let x = -5.4 + i.to_f32() * 1.08
+        bloodshot.Mesh3D.push_box(mut m, v(x - 0.025, 3.08, 2.62), v(x + 0.025, 4.08, 2.67), 1.0)
+    }
+    bloodshot.Mesh3D.push_box(mut m, v(-5.45, 4.03, 2.60), v(5.45, 4.10, 2.68), 1.0)
+    bloodshot.Mesh3D.push_box(mut m, v(-5.45, 3.55, 2.61), v(5.45, 3.60, 2.67), 1.0)
+    // door frame on the left end of the glass band
+    bloodshot.Mesh3D.push_box(mut m, v(-5.35, 1.05, 2.69), v(-5.25, 2.30, 2.74), 1.0)
+    bloodshot.Mesh3D.push_box(mut m, v(-4.35, 1.05, 2.69), v(-4.25, 2.30, 2.74), 1.0)
+    bloodshot.Mesh3D.push_box(mut m, v(-5.35, 2.25, 2.69), v(-4.25, 2.34, 2.74), 1.0)
+    m
+}
+
+/// Roof garden: grass slab, planter boxes, shrubs.
+priv fn module_green() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    // grass carpet on the roof (set back from the rail)
+    bloodshot.Mesh3D.push_box(mut m, v(-5.3, 3.08, -2.45), v(5.3, 3.24, 2.35), 0.8)
+    // planter boxes along the front edge
+    for i in 0..4u64 {
+        let x = -4.2 + i.to_f32() * 2.8
+        bloodshot.Mesh3D.push_box(mut m, v(x - 0.9, 3.24, 1.55), v(x + 0.9, 3.62, 2.25), 1.0)
+    }
+    // low shrubs (three per roof)
+    for i in 0..3u64 {
+        let x = -3.4 + i.to_f32() * 3.4
+        let s = bloodshot.Mesh3D.icosphere(0.48, 2u32)
+        bloodshot.Mesh3D.push_mesh(mut m, s, bloodshot.Transform3D.at(v(x, 3.62, 0.2)))
+    }
+    m
+}
+
+/// High-poly tree: trunk + layered canopy.
+priv fn tree_mesh() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    let trunk = bloodshot.Mesh3D.cylinder(0.16, 2.6, 12u64, true)
+    bloodshot.Mesh3D.push_mesh(mut m, trunk, bloodshot.Transform3D.at(v(0.0, 1.3, 0.0)))
+    let c1 = bloodshot.Mesh3D.icosphere(1.55, 3u32)
+    bloodshot.Mesh3D.push_mesh(mut m, c1, bloodshot.Transform3D.at(v(0.0, 4.1, 0.0)))
+    let c2 = bloodshot.Mesh3D.icosphere(1.15, 3u32)
+    bloodshot.Mesh3D.push_mesh(mut m, c2, bloodshot.Transform3D.at(v(0.95, 3.4, 0.45)))
+    let c3 = bloodshot.Mesh3D.icosphere(1.05, 3u32)
+    bloodshot.Mesh3D.push_mesh(mut m, c3, bloodshot.Transform3D.at(v(-0.9, 3.55, -0.35)))
+    m
+}
+
+/// Simple standing person (realistic proportions, 1.75 m).
+priv fn person_mesh() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    let body = bloodshot.Mesh3D.cylinder(0.21, 1.25, 12u64, true)
+    bloodshot.Mesh3D.push_mesh(mut m, body, bloodshot.Transform3D.at(v(0.0, 0.78, 0.0)))
+    let head = bloodshot.Mesh3D.icosphere(0.15, 2u32)
+    bloodshot.Mesh3D.push_mesh(mut m, head, bloodshot.Transform3D.at(v(0.0, 1.62, 0.0)))
+    m
+}
+
+/// Car (4.4 × 1.4 × 1.8) with cabin.
+priv fn car_mesh() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    bloodshot.Mesh3D.push_beveled_box(mut m, v(4.4, 0.75, 1.8), 0.12, 2u64, bloodshot.Transform3D.at(v(0.0, 0.55, 0.0)))
+    bloodshot.Mesh3D.push_beveled_box(mut m, v(2.3, 0.62, 1.6), 0.1, 2u64, bloodshot.Transform3D.at(v(-0.15, 1.15, 0.0)))
+    m
+}
+
+/// Tower crane: lattice mast 78 m, jib 46 m, counter-jib, cables, hook block.
+priv fn crane_mesh() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    // mast: 4 legs + cross braces every 3 m
+    for sx in [-0.9f32, 0.9] {
+        for sz in [-0.9f32, 0.9] {
+            bloodshot.Mesh3D.push_box(mut m, v(sx - 0.08, 0.0, sz - 0.08), v(sx + 0.08, 78.0, sz + 0.08), 0.5)
+        }
+    }
+    for lvl in 0..26u64 {
+        let y = lvl.to_f32() * 3.0 + 1.5
+        bloodshot.Mesh3D.push_box(mut m, v(-0.9, y - 0.05, 0.9), v(0.9, y + 0.05, 1.0), 0.5)
+        bloodshot.Mesh3D.push_box(mut m, v(-0.9, y - 0.05, -1.0), v(0.9, y + 0.05, -0.9), 0.5)
+        bloodshot.Mesh3D.push_box(mut m, v(0.9, y - 0.05, -0.9), v(1.0, y + 0.05, 0.9), 0.5)
+        bloodshot.Mesh3D.push_box(mut m, v(-1.0, y - 0.05, -0.9), v(-0.9, y + 0.05, 0.9), 0.5)
+    }
+    // slewing unit / cab
+    bloodshot.Mesh3D.push_beveled_box(mut m, v(3.0, 2.6, 2.8), 0.12, 2u64, bloodshot.Transform3D.at(v(0.0, 79.0, 0.0)))
+    // jib: triangular truss simplified as top/bottom chords + diagonals
+    bloodshot.Mesh3D.push_box(mut m, v(0.0, 79.6, -0.55), v(46.0, 80.0, -0.45), 0.5)
+    bloodshot.Mesh3D.push_box(mut m, v(0.0, 79.6, 0.45), v(46.0, 80.0, 0.55), 0.5)
+    bloodshot.Mesh3D.push_box(mut m, v(0.0, 81.8, -0.1), v(46.0, 82.0, 0.1), 0.5)
+    let k: f32 = 0.0
+    while k < 45.0 {
+        bloodshot.Mesh3D.push_strut(mut m, v(k, 79.8, 0.0), v(k + 2.0, 81.8, 0.0), 0.05, 0.05)
+        k += 3.0
+    }
+    // counter-jib + counterweight
+    bloodshot.Mesh3D.push_box(mut m, v(-14.0, 79.5, -0.6), v(0.0, 80.0, 0.6), 0.5)
+    bloodshot.Mesh3D.push_box(mut m, v(-14.0, 77.8, -1.1), v(-11.0, 79.5, 1.1), 0.5)
+    // tower peak + tie bars
+    bloodshot.Mesh3D.push_box(mut m, v(-0.25, 80.0, -0.25), v(0.25, 88.0, 0.25), 0.5)
+    bloodshot.Mesh3D.push_strut(mut m, v(0.0, 87.5, 0.0), v(30.0, 82.0, 0.0), 0.06, 0.06)
+    bloodshot.Mesh3D.push_strut(mut m, v(0.0, 87.5, 0.0), v(-12.0, 80.2, 0.0), 0.06, 0.06)
+    // hoist cables from trolley (x=24) down to hook block (y=52)
+    for dz in [-0.12f32, 0.12] {
+        bloodshot.Mesh3D.push_box(mut m, v(24.0 + dz, 52.0, -0.04), v(24.0 + dz + 0.06, 79.8, 0.04), 0.5)
+    }
+    // hook block
+    bloodshot.Mesh3D.push_beveled_box(mut m, v(1.0, 1.2, 0.8), 0.08, 2u64, bloodshot.Transform3D.at(v(24.0, 51.2, 0.0)))
+    m
+}
+
+/// Giant gold bolt (hero gag prop) — 2.2 m tall, upright.
+priv fn bolt_mesh() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    let shaft = bloodshot.Mesh3D.cylinder(0.28, 2.2, 24u64, true)
+    bloodshot.Mesh3D.push_mesh(mut m, shaft, bloodshot.Transform3D.at(v(0.0, 1.1, 0.0)))
+    let head = bloodshot.Mesh3D.hex_nut(0.95, 0.55, 0.0, 0.06)
+    bloodshot.Mesh3D.push_mesh(mut m, head, bloodshot.Transform3D.at(v(0.0, 2.45, 0.0)))
+    // thread rings
+    for i in 0..5u64 {
+        let y = 0.25 + i.to_f32() * 0.16
+        let r = bloodshot.Mesh3D.cylinder(0.31, 0.05, 20u64, true)
+        bloodshot.Mesh3D.push_mesh(mut m, r, bloodshot.Transform3D.at(v(0.0, y, 0.0)))
+    }
+    m
+}
+
+/// Key ring with a tiny bolt (payoff prop), lying flat-ish on the plaza.
+priv fn keys_mesh() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    let ring = bloodshot.Mesh3D.ring(0.42, 0.58, 0.10, 0.03, 48u64)
+    bloodshot.Mesh3D.push_mesh(mut m, ring, bloodshot.Transform3D.at(v(0.0, 0.12, 0.0)).pitch(1.5708))
+    let shaft = bloodshot.Mesh3D.cylinder(0.09, 0.9, 16u64, true)
+    bloodshot.Mesh3D.push_mesh(mut m, shaft, bloodshot.Transform3D.at(v(0.95, 0.12, 0.0)).pitch(1.5708))
+    let head = bloodshot.Mesh3D.hex_nut(0.34, 0.16, 0.0, 0.03)
+    bloodshot.Mesh3D.push_mesh(mut m, head, bloodshot.Transform3D.at(v(1.48, 0.12, 0.0)))
+    // key blade
+    bloodshot.Mesh3D.push_box(mut m, v(0.0, 0.06, -0.5), v(0.5, 0.14, -0.32), 1.0)
+    bloodshot.Mesh3D.push_box(mut m, v(0.0, 0.06, -0.5), v(0.14, 0.14, -0.1), 1.0)
+    m
+}
+
+/// Pip the pigeon — separate meshes by colour (violet body, orange feet/beak, yellow hard hat, white eyes).
+priv fn pip_body_mesh() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    let body = bloodshot.Mesh3D.icosphere(0.44, 3u32)
+    bloodshot.Mesh3D.push_mesh(mut m, body, bloodshot.Transform3D.at(v(0.0, 0.55, 0.0)))
+    let head = bloodshot.Mesh3D.icosphere(0.27, 3u32)
+    bloodshot.Mesh3D.push_mesh(mut m, head, bloodshot.Transform3D.at(v(0.0, 1.02, 0.08)))
+    // tail
+    bloodshot.Mesh3D.push_box(mut m, v(-0.18, 0.45, -0.9), v(0.18, 0.62, -0.35), 1.0)
+    // wings
+    let w1 = bloodshot.Mesh3D.icosphere(0.26, 2u32)
+    bloodshot.Mesh3D.push_mesh(mut m, w1, bloodshot.Transform3D.at(v(0.42, 0.60, -0.05)))
+    let w2 = bloodshot.Mesh3D.icosphere(0.26, 2u32)
+    bloodshot.Mesh3D.push_mesh(mut m, w2, bloodshot.Transform3D.at(v(-0.42, 0.60, -0.05)))
+    m
+}
+
+priv fn pip_orange_mesh() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    // feet
+    bloodshot.Mesh3D.push_box(mut m, v(-0.20, 0.0, -0.06), v(-0.02, 0.14, 0.22), 1.0)
+    bloodshot.Mesh3D.push_box(mut m, v(0.02, 0.0, -0.06), v(0.20, 0.14, 0.22), 1.0)
+    // beak (small cone)
+    let beak = bloodshot.Mesh3D.lathe([
+        bloodshot.profile3d(0.0, 0.0), bloodshot.profile3d(0.07, 0.02), bloodshot.profile3d(0.0, 0.28)
+    ], 16u64)
+    bloodshot.Mesh3D.push_mesh(mut m, beak, bloodshot.Transform3D.at(v(0.0, 0.99, 0.30)).pitch(1.5708))
+    m
+}
+
+priv fn pip_hat_mesh() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    let brim = bloodshot.Mesh3D.cylinder(0.62, 0.05, 32u64, true)
+    bloodshot.Mesh3D.push_mesh(mut m, brim, bloodshot.Transform3D.at(v(0.0, 1.22, 0.06)))
+    let crown = bloodshot.Mesh3D.cylinder(0.40, 0.30, 32u64, true)
+    bloodshot.Mesh3D.push_mesh(mut m, crown, bloodshot.Transform3D.at(v(0.0, 1.38, 0.06)))
+    m
+}
+
+priv fn pip_eye_mesh() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    let e1 = bloodshot.Mesh3D.icosphere(0.065, 2u32)
+    bloodshot.Mesh3D.push_mesh(mut m, e1, bloodshot.Transform3D.at(v(0.12, 1.07, 0.30)))
+    let e2 = bloodshot.Mesh3D.icosphere(0.065, 2u32)
+    bloodshot.Mesh3D.push_mesh(mut m, e2, bloodshot.Transform3D.at(v(-0.12, 1.07, 0.30)))
+    m
+}
+
+// ───────────────────────── rig ─────────────────────────
+
+pub struct Habitat {
+    pub panel: bloodshot.MeshId
+    pub concrete: bloodshot.MeshId
+    pub glass: bloodshot.MeshId
+    pub frame: bloodshot.MeshId
+    pub green: bloodshot.MeshId
+    pub tree: bloodshot.MeshId
+    pub person: bloodshot.MeshId
+    pub car: bloodshot.MeshId
+    pub crane: bloodshot.MeshId
+    pub bolt: bloodshot.MeshId
+    pub keys: bloodshot.MeshId
+    pub pip_body: bloodshot.MeshId
+    pub pip_orange: bloodshot.MeshId
+    pub pip_hat: bloodshot.MeshId
+    pub pip_eye: bloodshot.MeshId
+    pub ground: bloodshot.MeshId
+    pub river: bloodshot.MeshId
+    pub skyline: bloodshot.MeshId
+    pub grass: bloodshot.MeshId
+}
+
+priv fn skyline_mesh() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    let x: f32 = -420.0
+    let i: u64 = 0u64
+    while x < 420.0 {
+        let h = 16.0 + ((i * 37u64 + 11u64) % 55u64).to_f32()
+        let w = 14.0 + ((i * 13u64) % 10u64).to_f32()
+        let d = 14.0 + ((i * 7u64) % 8u64).to_f32()
+        let z = 190.0 + ((i * 17u64) % 90u64).to_f32()
+        bloodshot.Mesh3D.push_box(mut m, v(x, 0.0, z), v(x + w, h, z + d), 0.05)
+        x += w + 6.0
+        i += 1u64
+    }
+    m
+}
+
+priv fn build_rig() -> (Habitat, bloodshot.Geometry3D) fails { bloodshot.Error } {
+    let g = bloodshot.Geometry3D {}
+    let panel = g.add(bloodshot.Mesh3D.panel())
+    let concrete = g.add(module_concrete())
+    let glass = g.add(module_glass())
+    let frame = g.add(module_frame())
+    let green = g.add(module_green())
+    let tree = g.add(tree_mesh())
+    let person = g.add(person_mesh())
+    let car = g.add(car_mesh())
+    let crane = g.add(crane_mesh())
+    let bolt = g.add(bolt_mesh())
+    let keys = g.add(keys_mesh())
+    let pip_body = g.add(pip_body_mesh())
+    let pip_orange = g.add(pip_orange_mesh())
+    let pip_hat = g.add(pip_hat_mesh())
+    let pip_eye = g.add(pip_eye_mesh())
+    let ground_m = bloodshot.Mesh3D {}
+    bloodshot.Mesh3D.push_box(mut ground_m, v(-360.0, -0.6, -70.0), v(360.0, 0.0, 180.0), 0.05)
+    let ground = g.add(ground_m)
+    let river = g.add(bloodshot.Mesh3D.disc(900.0, 96u64))
+    let skyline = g.add(skyline_mesh())
+    let grass_m = bloodshot.Mesh3D {}
+    bloodshot.Mesh3D.push_box(mut grass_m, v(-360.0, -0.1, -70.0), v(-90.0, 0.12, -55.0), 0.1)
+    bloodshot.Mesh3D.push_box(mut grass_m, v(90.0, -0.1, -70.0), v(360.0, 0.12, -55.0), 0.1)
+    let grass = g.add(grass_m)
+    (Habitat {
+        panel, concrete, glass, frame, green, tree, person, car, crane, bolt, keys,
+        pip_body, pip_orange, pip_hat, pip_eye, ground, river, skyline, grass
+    }, g)
+}
+
+// ───────────────────────── camera ─────────────────────────
+
+priv fn smooth(u: f32) -> f32 {
+    let x = ui.clamp01(u)
+    x * x * (3.0 - 2.0 * x)
+}
+
+priv fn cam(eye: bloodshot.V3, target: bloodshot.V3, focal: f32, stop: f32) -> bloodshot.Camera3D {
+    let focus = target.sub(eye).length()
+    bloodshot.Camera3D.photograph(eye, target, focus, 0.024, focal, stop)
+}
+
+priv fn camera_at(t: f32) -> bloodshot.Camera3D {
+    if t < 7.8 {
+        let u = smooth(t / 7.8)
+        cam(v(160.0 - 55.0 * u, 95.0 - 25.0 * u, 185.0 - 55.0 * u), v(0.0, 18.0, 0.0), 0.032, 8.0)
+    } else if t < 13.7 {
+        let u = smooth((t - 7.8) / 5.9)
+        cam(v(-95.0 + 25.0 * u, 12.0 + 3.0 * u, 105.0 - 35.0 * u), v(0.0, 16.0, -8.0), 0.040, 6.3)
+    } else if t < 20.1 {
+        let u = smooth((t - 13.7) / 6.4)
+        cam(v(-185.0 + 40.0 * u, 24.0 - 4.0 * u, 35.0 - 20.0 * u), v(0.0, 15.0, -12.0), 0.048, 6.3)
+    } else if t < 29.1 {
+        let u = smooth((t - 20.1) / 9.0)
+        cam(v(-90.0 + 135.0 * u, 26.0 + 4.0 * u, 80.0 - 18.0 * u), v(0.0, 14.0, -12.0), 0.038, 5.6)
+    } else if t < 35.5 {
+        let u = smooth((t - 29.1) / 6.4)
+        cam(v(34.0 - 10.0 * u, 22.0 + 14.0 * u, 56.0 - 18.0 * u), v(22.0, 27.0 + 6.0 * u, -10.0), 0.050, 5.0)
+    } else if t < 42.6 {
+        let u = smooth((t - 35.5) / 7.1)
+        cam(v(72.0 - 14.0 * u, 16.0 + 8.0 * u, 64.0 - 16.0 * u), v(12.0, 42.0 + 6.0 * u, 2.0), 0.042, 5.6)
+    } else if t < 48.4 {
+        let u = smooth((t - 42.6) / 5.8)
+        cam(v(-95.0 + 120.0 * u, 3.2 + 0.8 * u, 78.0 - 14.0 * u), v(0.0, 8.0, 0.0), 0.030, 4.0)
+    } else if t < 55.8 {
+        let u = smooth((t - 48.4) / 7.4)
+        cam(v(30.0 - 12.0 * u, 30.0 + 12.0 * u, 52.0 - 18.0 * u), v(0.0, 36.0 + 4.0 * u, -30.0), 0.050, 4.0)
+    } else {
+        let u = smooth((t - 55.8) / 4.2)
+        cam(v(95.0 + 25.0 * u, 58.0 + 10.0 * u, 170.0 + 20.0 * u), v(0.0, 22.0, -6.0), 0.034, 8.0)
+    }
+}
+
+// ───────────────────────── trace & paints ─────────────────────────
+
+priv fn trace_at(frame: u64) -> bloodshot.Trace3D {
+    bloodshot.Trace3D {
+        spp: 32u32, bounces: 4u32
+        temporal: .Some(bloodshot.Temporal3D { frame, history: 10u32, spatial_passes: 3u32 })
+        denoise_passes: 6u32, coverage_filter: 0.80
+        firefly_limit: 10.0, filter_glossy: 0.8
+        environment: v(0.50, 0.62, 0.80)
+        fog: bloodshot.Fog {
+            density: 0.0010, height_falloff: 0.012, base_y: 0.0
+            start_m: 25.0, max_opacity: 0.42, color: v(0.80, 0.62, 0.44)
+            sun_inscatter: 0.7, anisotropy: 0.55, sky_distance_m: 600.0, sky_blend: 0.45
+        }
+    }
+}
+
+priv fn paints() -> bloodshot.Material3D { bloodshot.Material3D {} }
+
+impl bloodshot.Painter for Habitat {
+    fn draw(r: Habitat, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut view: ui.View<bloodshot.PreviewMsg>) {
+        view.stack("habitat67", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut _v =>
+            let t = sample.t_ns.to_f32() / 1000000000.0
+            let open = camera_at(t)
+            let close = camera_at(t + stage.shutter_s)
+            stage.scene3d.begin_shutter(open, close, trace_at(sample.frame))
+
+            // Golden-hour sun + cool sky fill
+            stage.scene3d.directional(r.panel, v(0.55, -0.30, 0.78).unit(), 11.0, v(1.0, 0.78, 0.55))
+            stage.scene3d.directional(r.panel, v(-0.50, -0.55, -0.45).unit(), 2.2, v(0.55, 0.68, 1.0))
+
+            let concrete = bloodshot.Material3D { albedo: v(0.60, 0.58, 0.54), roughness: 0.78 }
+            let concrete_dark = bloodshot.Material3D { albedo: v(0.42, 0.41, 0.39), roughness: 0.85 }
+            let glass = bloodshot.Material3D {
+                albedo: v(0.06, 0.10, 0.14), roughness: 0.06, metallic: 0.0, base_ior: 1.5
+                emission: v(1.0, 0.72, 0.42).mul(0.35)
+            }
+            let frame = bloodshot.Material3D { albedo: v(0.10, 0.11, 0.12), roughness: 0.45, metallic: 0.7 }
+            let green = bloodshot.Material3D { albedo: v(0.16, 0.38, 0.12), roughness: 0.85 }
+            let tree_mat = bloodshot.Material3D { albedo: v(0.10, 0.30, 0.10), roughness: 0.85 }
+            let trunk_mat = bloodshot.Material3D { albedo: v(0.28, 0.20, 0.13), roughness: 0.9 }
+            let person_mat = bloodshot.Material3D { albedo: v(0.72, 0.20, 0.16), roughness: 0.7 }
+            let car_mat = bloodshot.Material3D { albedo: v(0.80, 0.22, 0.08), roughness: 0.35, metallic: 0.3 }
+            let crane_mat = bloodshot.Material3D { albedo: v(0.85, 0.62, 0.08), roughness: 0.5, metallic: 0.4 }
+            let gold = bloodshot.Material3D { albedo: v(1.0, 0.76, 0.22), roughness: 0.18, metallic: 1.0 }
+            let pip_violet = bloodshot.Material3D { albedo: v(0.48, 0.37, 0.78), roughness: 0.65 }
+            let pip_orange = bloodshot.Material3D { albedo: v(0.95, 0.55, 0.12), roughness: 0.6 }
+            let pip_hat = bloodshot.Material3D { albedo: v(0.95, 0.76, 0.19), roughness: 0.5 }
+            let pip_eye = bloodshot.Material3D { albedo: v(0.95, 0.95, 0.95), roughness: 0.2 }
+            let water = bloodshot.Material3D { albedo: v(0.03, 0.12, 0.20), roughness: 0.06, metallic: 0.0, base_ior: 1.33 }
+            let ground_mat = bloodshot.Material3D { albedo: v(0.50, 0.48, 0.44), roughness: 0.82 }
+            let grass_mat = bloodshot.Material3D { albedo: v(0.18, 0.40, 0.13), roughness: 0.88 }
+            let skyline_mat = bloodshot.Material3D { albedo: v(0.58, 0.60, 0.66), roughness: 0.7 }
+
+            // Ground + river + skyline
+            stage.scene3d.instance(r.ground, bloodshot.Transform3D {}, ground_mat)
+            stage.scene3d.instance(r.river, bloodshot.Transform3D.at(v(0.0, -1.4, -260.0)), water)
+            stage.scene3d.instance(r.grass, bloodshot.Transform3D {}, grass_mat)
+            stage.scene3d.instance(r.skyline, bloodshot.Transform3D {}, skyline_mat)
+
+            // 354 modules in three stepped clusters (12 storeys) + roof gardens, trees, people
+            for c in 0..3u64 {
+                let cx: f32 = (c.to_f32() - 1.0) * 112.0
+                for l in 0..12u64 {
+                    let count: u64 = 10u64 - l / 2u64
+                    let y: f32 = l.to_f32() * 3.05
+                    let z0: f32 = -l.to_f32() * 3.2
+                    for i in 0..count {
+                        let x: f32 = cx + (i.to_f32() - (count.to_f32() - 1.0) * 0.5) * 11.95
+                        let tf = bloodshot.Transform3D.at(v(x, y, z0))
+                        stage.scene3d.instance(r.concrete, tf, concrete)
+                        stage.scene3d.instance(r.glass, tf, glass)
+                        stage.scene3d.instance(r.frame, tf, frame)
+                        stage.scene3d.instance(r.green, tf, green)
+                        // trees on some roof gardens
+                        if (i + l) % 3u64 == 0u64 && l >= 1u64 {
+                            stage.scene3d.instance(r.tree, bloodshot.Transform3D.at(v(x - 1.6, y + 3.22, z0 + 0.4)), tree_mat)
+                        }
+                    }
+                    // second-depth row for the lower four levels (28 extra boxes per cluster)
+                    if l < 4u64 {
+                        for i in 0..7u64 {
+                            let x: f32 = cx + (i.to_f32() - 3.0) * 11.95
+                            let tf = bloodshot.Transform3D.at(v(x, y, z0 + 5.55))
+                            stage.scene3d.instance(r.concrete, tf, concrete_dark)
+                            stage.scene3d.instance(r.glass, tf, glass)
+                            stage.scene3d.instance(r.frame, tf, frame)
+                            stage.scene3d.instance(r.green, tf, green)
+                        }
+                    }
+                    // people strolling sky streets on levels 3, 7, 11
+                    if l == 3u64 || l == 7u64 || l == 11u64 {
+                        for i in 0..4u64 {
+                            let px = cx + (i.to_f32() - 1.5) * 14.0
+                            let pz = z0 + 2.35
+                            stage.scene3d.instance(r.person, bloodshot.Transform3D.at(v(px, y + 3.24, pz)), person_mat)
+                        }
+                    }
+                }
+            }
+
+            // Crane beside cluster 3
+            stage.scene3d.instance(r.crane, bloodshot.Transform3D.at(v(205.0, 0.0, 34.0)), crane_mat)
+
+            // Giant gold bolt + key ring on the plaza
+            stage.scene3d.instance(r.bolt, bloodshot.Transform3D.at(v(0.0, 0.0, 46.0)), gold)
+            stage.scene3d.instance(r.keys, bloodshot.Transform3D.at(v(10.0, 0.05, 54.0)), gold)
+
+            // Cars under the front road
+            for i in 0..6u64 {
+                let cx2: f32 = -40.0 + i.to_f32() * 14.0
+                stage.scene3d.instance(r.car, bloodshot.Transform3D.at(v(cx2, 0.0, 66.0)).yaw(0.0), car_mat)
+            }
+
+            // Pip: top terrace + plaza (violet body, orange feet/beak, yellow hard hat, white eyes)
+            let pip_top = bloodshot.Transform3D.at(v(0.0, 36.6, -35.2))
+            stage.scene3d.instance(r.pip_body, pip_top, pip_violet)
+            stage.scene3d.instance(r.pip_orange, pip_top, pip_orange)
+            stage.scene3d.instance(r.pip_hat, pip_top, pip_hat)
+            stage.scene3d.instance(r.pip_eye, pip_top, pip_eye)
+            let pip_ground = bloodshot.Transform3D.at(v(34.0, 0.0, 38.0)).yaw(-0.5)
+            stage.scene3d.instance(r.pip_body, pip_ground, pip_violet)
+            stage.scene3d.instance(r.pip_orange, pip_ground, pip_orange)
+            stage.scene3d.instance(r.pip_hat, pip_ground, pip_hat)
+            stage.scene3d.instance(r.pip_eye, pip_ground, pip_eye)
+
+            stage.set_cinema_grade(bloodshot.studio_looks.grade_golden_hour())
+        }
+    }
+}
+
+// ───────────────────────── scene ─────────────────────────
+
+pub fn build_scene() -> bloodshot.Scene<Habitat> fails { bloodshot.Error } {
+    let (rig, g) = build_rig()?
+    let seq = bloodshot.Seq.new()
+    let _ = seq.beat("Brief")
+    seq.seek(bloodshot.ms(7800))
+    let _ = seq.beat("Stack")
+    seq.seek(bloodshot.ms(13700))
+    let _ = seq.beat("Pyramids")
+    seq.seek(bloodshot.ms(20100))
+    let _ = seq.beat("SkyStreets")
+    seq.seek(bloodshot.ms(29100))
+    let _ = seq.beat("Crane")
+    seq.seek(bloodshot.ms(35500))
+    let _ = seq.beat("Ground")
+    seq.seek(bloodshot.ms(42600))
+    let _ = seq.beat("Pip")
+    seq.seek(bloodshot.ms(48400))
+    let _ = seq.beat("Keys")
+    seq.seek(bloodshot.ms(55800))
+    bloodshot.Scene<Habitat> {
+        title: "Habitat 67", duration_ns: bloodshot.ms(60000), rig: move rig, geometry: move g
+        spec: bloodshot.CanvasSpec {
+            width_px: bloodshot.EvenPx(1080u32), height_px: bloodshot.EvenPx(1920u32)
+            fps: bloodshot.Fps(30u32), shutter_deg: bloodshot.ShutterDeg(180u16)
+            shutter_samples: bloodshot.SubSamples(4u8), deep: true
+            ..bloodshot.CanvasSpec.hd1080p60()
+        }
+        tl: seq.compile_timeline()?, audio: []
+    }
+}
+
+pub fn run(args: Vec<str>) -> u8 needs {
+    std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio, std.sys.Clock,
+    ui.WindowHost, bloodshot.Host, bloodshot.TextHost
+} {
+    let params = try { bloodshot.FilmParams.parse(args)? } catch { u => return cli.report(u) }
+    try {
+        params.apply_cli_overrides()?
+        match params.finish()? {
+            .Some(opts) => bloodshot.run_scene_cli(build_scene()?, opts),
+            .None => 0u8
+        }
+    } catch {
+        e => { std.sys.Stdio.eprintln("Habitat 67: ${e.detail}"); 1u8 }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } {
+        run(std.os.args())
+    }
+}
