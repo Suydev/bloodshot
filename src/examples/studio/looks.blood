@@ -1,0 +1,327 @@
+/// Bloodshot Base Studio — look presets.
+///
+/// Every film starts here: pick one feel (grade + sky + fog + air + camera),
+/// then swap in licence-clean assets (Poly Haven / ambientCG) and Bob props.
+/// Import this file in your film (same workspace) and call e.g.
+///   stage.set_cinema_grade(bloodshot.studio_looks.grade_golden_hour())
+///   let sky = bloodshot.studio_looks.sky_desert_noon()
+///   let fog = bloodshot.studio_looks.fog_desert_haze()
+namespace bloodshot.studio_looks
+
+// ───────────────────────────── GRADES ─────────────────────────────
+
+/// Golden Hour Blockbuster — warm halation, soft bloom, fine 35mm grain.
+pub fn grade_golden_hour() -> bloodshot.gpu.CinemaGrade {
+    bloodshot.gpu.CinemaGrade {
+        agx_ocio: true
+        pyramid_bloom: true
+        bloom_threshold: 1.9
+        bloom_intensity: 0.05
+        star_intensity: 0.0
+        halation_threshold: 1.2
+        halation_intensity: 0.18
+        diffusion: 0.10
+        ca_px: 0.28
+        vignette: 0.16
+        grain: 0.010
+        ..bloodshot.gpu.CinemaGrade.film_35mm()
+    }
+}
+
+/// Desert Noon (Burj) — clean contrast, crisp edges, restrained glow.
+pub fn grade_desert_noon() -> bloodshot.gpu.CinemaGrade {
+    bloodshot.gpu.CinemaGrade {
+        agx_ocio: true
+        print_65mm: 0.10
+        bloom_threshold: 2.4
+        bloom_intensity: 0.025
+        star_intensity: 0.0
+        halation_threshold: 1.5
+        halation_intensity: 0.07
+        diffusion: 0.05
+        ca_px: 0.18
+        vignette: 0.12
+        grain: 0.007
+        ambient_strength: 0.0
+        log_contrast: 1.08
+        ..bloodshot.gpu.CinemaGrade.film_35mm()
+    }
+}
+
+/// Night Neon / Redline — electric highlights, wide anamorphic streaks, cool black.
+pub fn grade_night_neon() -> bloodshot.gpu.CinemaGrade {
+    bloodshot.gpu.CinemaGrade {
+        bloom_threshold: 0.72
+        bloom_radius_px: 48.0
+        bloom_intensity: 0.55
+        anamorphic_stretch: 2.8
+        halation_intensity: 0.10
+        ca_px: 0.55
+        vignette: 0.30
+        grain: 0.010
+        ..bloodshot.gpu.CinemaGrade.neon_dark()
+    }
+}
+
+/// Blue Hour City — cool stock, soft shadows, gentle halation.
+pub fn grade_blue_hour() -> bloodshot.gpu.CinemaGrade {
+    bloodshot.gpu.CinemaGrade {
+        bloom_threshold: 1.8
+        bloom_intensity: 0.06
+        star_intensity: 0.0
+        halation_intensity: 0.09
+        diffusion: 0.10
+        ca_px: 0.30
+        vignette: 0.18
+        grain: 0.012
+        ..bloodshot.gpu.CinemaGrade.kodak_2383_cool()
+    }
+}
+
+/// Overcast Soft — clean digital, low contrast, gentle vignette.
+pub fn grade_overcast_soft() -> bloodshot.gpu.CinemaGrade {
+    bloodshot.gpu.CinemaGrade {
+        bloom_intensity: 0.02
+        vignette: 0.12
+        grain: 0.006
+        ..bloodshot.gpu.CinemaGrade.clean_digital()
+    }
+}
+
+/// Studio Product / Macro — calibrated neutral, zero bloom/halation/CA.
+pub fn grade_studio_product() -> bloodshot.gpu.CinemaGrade {
+    bloodshot.gpu.CinemaGrade {
+        vignette: 0.14
+        grain: 0.004
+        ..bloodshot.gpu.CinemaGrade.studio_neutral()
+    }
+}
+
+/// Dark Luxury Macro — deep blacks, soft bloom, crimson-warm halation.
+pub fn grade_dark_luxury_macro() -> bloodshot.gpu.CinemaGrade {
+    bloodshot.gpu.CinemaGrade {
+        bloom_threshold: 0.75
+        bloom_radius_px: 34.0
+        bloom_intensity: 0.10
+        halation_intensity: 0.10
+        ca_px: 0.45
+        vignette: 0.28
+        grain: 0.014
+        ..bloodshot.gpu.CinemaGrade.apple_dark()
+    }
+}
+
+/// Super16 Indie — heavy grain, warm practicals, soft contrast.
+pub fn grade_super16_indie() -> bloodshot.gpu.CinemaGrade {
+    bloodshot.gpu.CinemaGrade {
+        bloom_intensity: 0.10
+        halation_intensity: 0.20
+        ..bloodshot.gpu.CinemaGrade.super16_grain()
+    }
+}
+
+/// Clean Commercial — exact OCIO AgX, minimal optics, maximum clarity.
+pub fn grade_clean_commercial() -> bloodshot.gpu.CinemaGrade {
+    bloodshot.gpu.CinemaGrade {
+        grain: 0.004
+        vignette: 0.08
+        ..bloodshot.gpu.CinemaGrade.clean_digital()
+    }
+}
+
+/// Crimson Action — red-sensitive stock, long shoulder, anamorphic flare.
+pub fn grade_crimson_action() -> bloodshot.gpu.CinemaGrade {
+    bloodshot.gpu.CinemaGrade {
+        bloom_intensity: 0.34
+        halation_intensity: 0.58
+        grain: 0.014
+        ..bloodshot.gpu.CinemaGrade.crimson_cinema()
+    }
+}
+
+// ───────────────────────────── SKIES ─────────────────────────────
+
+/// Warm low sun + wispy cirrus.
+pub fn sky_golden_hour() -> bloodshot.PhysicalSkyOptions {
+    bloodshot.PhysicalSkyOptions {
+        clouds: bloodshot.CloudLayerOptions {
+            coverage: 0.30
+            density: 1.0
+            scale: 1.1
+            altitude_m: 2200.0
+            detail_octaves: 5u32
+            cirrus: 0.45
+            seed: 11u32
+        }
+        ..bloodshot.PhysicalSkyOptions.golden_hour()
+    }
+}
+
+/// Crisp desert noon with light cumulus.
+pub fn sky_desert_noon() -> bloodshot.PhysicalSkyOptions {
+    bloodshot.PhysicalSkyOptions {
+        clouds: bloodshot.CloudLayerOptions {
+            coverage: 0.22
+            density: 1.1
+            scale: 1.0
+            altitude_m: 1800.0
+            detail_octaves: 4u32
+            cirrus: 0.20
+            seed: 5u32
+        }
+        ..bloodshot.PhysicalSkyOptions.desert_noon()
+    }
+}
+
+/// Civil twilight, deep blue zenith.
+pub fn sky_blue_hour() -> bloodshot.PhysicalSkyOptions {
+    bloodshot.PhysicalSkyOptions {
+        clouds: bloodshot.CloudLayerOptions {
+            coverage: 0.25
+            density: 0.9
+            scale: 1.2
+            altitude_m: 2000.0
+            detail_octaves: 4u32
+            cirrus: 0.30
+            seed: 9u32
+        }
+        ..bloodshot.PhysicalSkyOptions.blue_hour()
+    }
+}
+
+/// Soft overcast deck.
+pub fn sky_overcast() -> bloodshot.PhysicalSkyOptions {
+    bloodshot.PhysicalSkyOptions {
+        ..bloodshot.PhysicalSkyOptions.overcast()
+    }
+}
+
+/// Dramatic golden-hour sky with heavy volumetric clouds.
+pub fn sky_dramatic_clouds() -> bloodshot.PhysicalSkyOptions {
+    bloodshot.PhysicalSkyOptions {
+        sun_elevation_deg: 8.0
+        sun_azimuth_deg: 70.0
+        turbidity: 3.8
+        dust_density: 1.5
+        exposure: 1.12
+        clouds: bloodshot.CloudLayerOptions {
+            coverage: 0.55
+            density: 1.3
+            scale: 0.85
+            altitude_m: 1600.0
+            detail_octaves: 5u32
+            cirrus: 0.40
+            seed: 17u32
+        }
+        ..bloodshot.PhysicalSkyOptions.golden_hour()
+    }
+}
+
+// ───────────────────────────── FOG ─────────────────────────────
+
+/// Warm golden-hour haze.
+pub fn fog_golden_hour() -> bloodshot.Fog {
+    bloodshot.Fog {
+        density: 0.004
+        height_falloff: 0.05
+        start_m: 10.0
+        max_opacity: 0.55
+        color: bloodshot.v3(0.72, 0.52, 0.36)
+        sun_inscatter: 0.8
+        anisotropy: 0.55
+        sky_distance_m: 400.0
+        sky_blend: 0.35
+    }
+}
+
+/// Desert dust haze for skyline shots.
+pub fn fog_desert_haze() -> bloodshot.Fog {
+    bloodshot.Fog {
+        density: 0.003
+        height_falloff: 0.04
+        start_m: 25.0
+        max_opacity: 0.45
+        color: bloodshot.v3(0.70, 0.62, 0.50)
+        sun_inscatter: 0.6
+        anisotropy: 0.5
+        sky_distance_m: 600.0
+        sky_blend: 0.5
+    }
+}
+
+/// Cool night mist.
+pub fn fog_night() -> bloodshot.Fog {
+    bloodshot.Fog {
+        density: 0.0045
+        height_falloff: 0.06
+        start_m: 8.0
+        max_opacity: 0.5
+        color: bloodshot.v3(0.05, 0.07, 0.11)
+        sun_inscatter: 0.2
+        anisotropy: 0.4
+        sky_distance_m: 300.0
+        sky_blend: 0.3
+    }
+}
+
+/// Storm front / dramatic overcast veil.
+pub fn fog_storm() -> bloodshot.Fog {
+    bloodshot.Fog {
+        density: 0.006
+        height_falloff: 0.03
+        start_m: 15.0
+        max_opacity: 0.65
+        color: bloodshot.v3(0.45, 0.48, 0.52)
+        sun_inscatter: 0.3
+        anisotropy: 0.45
+        sky_distance_m: 500.0
+        sky_blend: 0.6
+        variation: 0.35
+        frequency: 0.02
+    }
+}
+
+// ───────────────────────────── AIR ─────────────────────────────
+
+/// Volumetric light shafts through windows / between buildings.
+pub fn air_light_shafts() -> bloodshot.Air3D {
+    bloodshot.Air3D {
+        sigma_s: 0.012
+        sigma_a: 0.003
+        g: 0.55
+        distance: 60.0
+        steps: 24u32
+        variation: 0.35
+        frequency: 0.06
+        time_s: 0.0
+    }
+}
+
+/// Dust motes in sunbeams (stronger scattering, slower drift).
+pub fn air_dust_motes() -> bloodshot.Air3D {
+    bloodshot.Air3D {
+        sigma_s: 0.020
+        sigma_a: 0.002
+        g: 0.35
+        distance: 40.0
+        steps: 28u32
+        variation: 0.55
+        frequency: 0.10
+        time_s: 0.0
+    }
+}
+
+// ───────────────────────────── CAMERA ─────────────────────────────
+
+/// Macro / product camera: full-frame 36x24 sensor (0.024 m height),
+/// focus locked to the target distance, aperture by f-stop.
+pub fn macro_camera(eye: bloodshot.V3, target: bloodshot.V3, focal: f32, stop: f32) -> bloodshot.Camera3D {
+    let focus = target.sub(eye).length()
+    bloodshot.Camera3D.photograph(eye, target, focus, 0.024, focal, stop)
+}
+
+/// Anamorphic-style widescreen camera: 0.024 m sensor height, 24-40mm lens.
+pub fn wide_camera(eye: bloodshot.V3, target: bloodshot.V3, focal: f32, stop: f32) -> bloodshot.Camera3D {
+    let focus = target.sub(eye).length()
+    bloodshot.Camera3D.photograph(eye, target, focus, 0.024, focal, stop)
+}
