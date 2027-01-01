@@ -240,6 +240,19 @@ priv fn pip_eye_mesh() -> bloodshot.Mesh3D {
     m
 }
 
+priv fn load_glb(mut g: bloodshot.Geometry3D, path: str) -> Vec<bloodshot.GlbInstance3D> needs { std.sys.Fs } fails { bloodshot.Error } {
+    let data = try { std.sys.Fs.read(path)? } catch {
+        std.sys.IoError { .. } => fail bloodshot.err(bloodshot.ErrorKind.Io, "failed to read GLB '$path'")
+    }
+    g.glb_scene(data.view_of())?
+}
+
+priv fn draw_glb(mut s: bloodshot.Scene3D, parts: [bloodshot.GlbInstance3D], tf: bloodshot.Transform3D) {
+    for p in parts {
+        s.instance(p.part.mesh, tf.compose(p.world), p.part.material)
+    }
+}
+
 // ───────────────────────── rig ─────────────────────────
 
 pub struct Habitat {
@@ -262,25 +275,209 @@ pub struct Habitat {
     pub river: bloodshot.MeshId
     pub skyline: bloodshot.MeshId
     pub grass: bloodshot.MeshId
+    pub plaza: bloodshot.MeshId
+    pub road: bloodshot.MeshId
+    pub marks: bloodshot.MeshId
+    pub curb: bloodshot.MeshId
+    pub riprap: bloodshot.MeshId
+    pub railing: bloodshot.MeshId
+    pub lamps: bloodshot.MeshId
+    pub lampheads: bloodshot.MeshId
+    pub benches: bloodshot.MeshId
+    pub parking: bloodshot.MeshId
+    pub glb_pip: Vec<bloodshot.GlbInstance3D>
+    pub glb_bolt: Vec<bloodshot.GlbInstance3D>
+    pub glb_keys: Vec<bloodshot.GlbInstance3D>
+    pub glb_tree: Vec<bloodshot.GlbInstance3D>
+    pub glb_car: Vec<bloodshot.GlbInstance3D>
+    pub hdri: bloodshot.Environment3D
+    pub sun: Option<bloodshot.SunDisk3D>
+    pub sky_fill: bloodshot.V3
+    pub mat_concrete: bloodshot.Material3D
+    pub mat_concrete_dark: bloodshot.Material3D
+    pub mat_plaza: bloodshot.Material3D
+    pub mat_road: bloodshot.Material3D
+    pub mat_rock: bloodshot.Material3D
 }
 
 priv fn skyline_mesh() -> bloodshot.Mesh3D {
     let m = bloodshot.Mesh3D {}
-    let x: f32 = -420.0
+    // far-shore Montreal skyline across the Saint Lawrence (river side, -Z)
+    let x: f32 = -560.0
     let i: u64 = 0u64
-    while x < 420.0 {
-        let h = 16.0 + ((i * 37u64 + 11u64) % 55u64).to_f32()
-        let w = 14.0 + ((i * 13u64) % 10u64).to_f32()
-        let d = 14.0 + ((i * 7u64) % 8u64).to_f32()
-        let z = 190.0 + ((i * 17u64) % 90u64).to_f32()
+    while x < 560.0 {
+        let h = 10.0 + ((i * 37u64 + 11u64) % 46u64).to_f32()
+        let w = 16.0 + ((i * 13u64) % 14u64).to_f32()
+        let d = 12.0 + ((i * 7u64) % 8u64).to_f32()
+        let z = -690.0 - ((i * 17u64) % 70u64).to_f32()
         bloodshot.Mesh3D.push_box(mut m, v(x, 0.0, z), v(x + w, h, z + d), 0.05)
-        x += w + 6.0
+        x += w + 7.0
+        i += 1u64
+    }
+    // a few taller downtown towers
+    bloodshot.Mesh3D.push_box(mut m, v(-90.0, 0.0, -760.0), v(-78.0, 86.0, -748.0), 0.05)
+    bloodshot.Mesh3D.push_box(mut m, v(-60.0, 0.0, -770.0), v(-48.0, 68.0, -758.0), 0.05)
+    bloodshot.Mesh3D.push_box(mut m, v(35.0, 0.0, -765.0), v(48.0, 74.0, -752.0), 0.05)
+    m
+}
+
+priv fn plaza_mesh() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    // promenade paving tiles in front of the three clusters (6 x 4 m slabs with seams)
+    for ix in 0..80u64 {
+        let x = -237.0 + ix.to_f32() * 6.0
+        for iz in 0..10u64 {
+            let z = 10.0 + iz.to_f32() * 4.0
+            let y = 0.10 + ((ix + iz) % 3u64).to_f32() * 0.015
+            bloodshot.Mesh3D.push_box(mut m, v(x - 2.86, 0.02, z - 1.86), v(x + 2.86, y, z + 1.86), 0.25)
+        }
+    }
+    // riverside promenade tiles
+    for ix in 0..60u64 {
+        let x = -237.0 + ix.to_f32() * 8.0
+        for iz in 0..3u64 {
+            let z = -68.0 + iz.to_f32() * 5.0
+            bloodshot.Mesh3D.push_box(mut m, v(x - 3.85, 0.02, z - 2.35), v(x + 3.85, 0.11, z + 2.35), 0.25)
+        }
+    }
+    m
+}
+
+priv fn road_mesh() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    // asphalt carriageway along the front
+    bloodshot.Mesh3D.push_box(mut m, v(-320.0, 0.0, 58.0), v(320.0, 0.06, 74.0), 0.1)
+    // access drive into the parking deck
+    bloodshot.Mesh3D.push_box(mut m, v(-8.0, 0.0, 46.0), v(8.0, 0.07, 58.0), 0.1)
+    m
+}
+
+priv fn marks_mesh() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    // dashed centre line
+    let x: f32 = -300.0
+    while x < 300.0 {
+        bloodshot.Mesh3D.push_box(mut m, v(x, 0.06, 65.86), v(x + 3.0, 0.075, 66.14), 0.5)
+        x += 8.0
+    }
+    // edge lines
+    bloodshot.Mesh3D.push_box(mut m, v(-320.0, 0.06, 58.35), v(320.0, 0.075, 58.55), 0.5)
+    bloodshot.Mesh3D.push_box(mut m, v(-320.0, 0.06, 73.45), v(320.0, 0.075, 73.65), 0.5)
+    // zebra crossing near the plaza
+    for i in 0..8u64 {
+        let z = 59.5 + i.to_f32() * 1.7
+        bloodshot.Mesh3D.push_box(mut m, v(-4.0, 0.06, z), v(4.0, 0.078, z + 0.8), 0.5)
+    }
+    m
+}
+
+priv fn curb_mesh() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    bloodshot.Mesh3D.push_box(mut m, v(-320.0, 0.0, 56.9), v(320.0, 0.22, 58.0), 0.4)
+    bloodshot.Mesh3D.push_box(mut m, v(-320.0, 0.0, 74.0), v(320.0, 0.22, 75.2), 0.4)
+    // promenade edge kerb along the river side
+    bloodshot.Mesh3D.push_box(mut m, v(-260.0, 0.0, -70.4), v(260.0, 0.30, -69.0), 0.4)
+    m
+}
+
+priv fn lawn_mesh() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    // lawn panels flanking the plaza
+    bloodshot.Mesh3D.push_box(mut m, v(-340.0, 0.0, -48.0), v(-246.0, 0.16, 56.0), 0.2)
+    bloodshot.Mesh3D.push_box(mut m, v(246.0, 0.0, -48.0), v(340.0, 0.16, 56.0), 0.2)
+    // lawn strip between plaza and road
+    bloodshot.Mesh3D.push_box(mut m, v(-340.0, 0.0, 50.0), v(-8.0, 0.14, 56.0), 0.2)
+    bloodshot.Mesh3D.push_box(mut m, v(8.0, 0.0, 50.0), v(340.0, 0.14, 56.0), 0.2)
+    // green embankment behind the plaza
+    bloodshot.Mesh3D.push_box(mut m, v(-500.0, 0.0, 180.0), v(500.0, 0.10, 460.0), 0.1)
+    // far shore embankment across the river
+    bloodshot.Mesh3D.push_box(mut m, v(-620.0, -0.6, -720.0), v(620.0, 2.2, -640.0), 0.1)
+    m
+}
+
+priv fn riprap_mesh() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    // riverbank boulders along the water edge
+    let i: u64 = 0u64
+    let x: f32 = -262.0
+    while x < 262.0 {
+        let r = 0.9 + ((i * 7u64) % 5u64).to_f32() * 0.16
+        let z = -71.6 - ((i * 3u64) % 3u64).to_f32() * 0.7
+        let rock = bloodshot.Mesh3D.icosphere(r, 2u32)
+        bloodshot.Mesh3D.push_mesh(mut m, rock, bloodshot.Transform3D.at(v(x, 0.25, z)))
+        x += 3.4
         i += 1u64
     }
     m
 }
 
-priv fn build_rig() -> (Habitat, bloodshot.Geometry3D) fails { bloodshot.Error } {
+priv fn railing_mesh() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    let x: f32 = -258.0
+    while x < 258.0 {
+        bloodshot.Mesh3D.push_box(mut m, v(x - 0.04, 0.30, -69.2), v(x + 0.04, 1.35, -69.12), 0.5)
+        x += 3.0
+    }
+    bloodshot.Mesh3D.push_box(mut m, v(-258.0, 1.28, -69.22), v(258.0, 1.38, -69.08), 0.5)
+    bloodshot.Mesh3D.push_box(mut m, v(-258.0, 0.72, -69.20), v(258.0, 0.78, -69.10), 0.5)
+    m
+}
+
+priv fn lamp_mesh() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    let x: f32 = -220.0
+    while x < 220.0 {
+        let post = bloodshot.Mesh3D.cylinder(0.11, 5.6, 12u64, true)
+        bloodshot.Mesh3D.push_mesh(mut m, post, bloodshot.Transform3D.at(v(x, 2.8, -49.0)))
+        bloodshot.Mesh3D.push_box(mut m, v(x - 0.05, 5.55, -49.0), v(x + 0.05, 5.68, -47.4), 0.5)
+        bloodshot.Mesh3D.push_box(mut m, v(x - 0.24, 5.42, -47.9), v(x + 0.24, 5.62, -47.2), 0.5)
+        // plaza light poles
+        let post2 = bloodshot.Mesh3D.cylinder(0.09, 4.2, 12u64, true)
+        bloodshot.Mesh3D.push_mesh(mut m, post2, bloodshot.Transform3D.at(v(x + 20.0, 2.1, 44.0)))
+        bloodshot.Mesh3D.push_box(mut m, v(x + 19.76, 4.0, 43.6), v(x + 20.24, 4.24, 44.4), 0.5)
+        x += 44.0
+    }
+    m
+}
+
+priv fn lamphead_mesh() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    let x: f32 = -220.0
+    while x < 220.0 {
+        bloodshot.Mesh3D.push_box(mut m, v(x - 0.20, 5.34, -47.85), v(x + 0.20, 5.44, -47.25), 1.0)
+        bloodshot.Mesh3D.push_box(mut m, v(x + 19.78, 3.92, 43.62), v(x + 20.22, 4.02, 44.38), 1.0)
+        x += 44.0
+    }
+    m
+}
+
+priv fn bench_mesh() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    let x: f32 = -200.0
+    while x < 200.0 {
+        bloodshot.Mesh3D.push_box(mut m, v(x - 1.0, 0.46, -50.8), v(x + 1.0, 0.56, -50.2), 0.5)
+        bloodshot.Mesh3D.push_box(mut m, v(x - 1.0, 0.56, -50.88), v(x + 1.0, 1.05, -50.74), 0.5)
+        bloodshot.Mesh3D.push_box(mut m, v(x - 0.9, 0.11, -50.75), v(x - 0.8, 0.46, -50.25), 0.5)
+        bloodshot.Mesh3D.push_box(mut m, v(x + 0.8, 0.11, -50.75), v(x + 0.9, 0.46, -50.25), 0.5)
+        x += 62.0
+    }
+    m
+}
+
+priv fn parking_mesh() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    // recessed dark parking deck under the front of the clusters
+    bloodshot.Mesh3D.push_box(mut m, v(-120.0, 0.0, 44.0), v(120.0, 0.05, 54.0), 0.1)
+    // pillars
+    let x: f32 = -110.0
+    while x < 110.0 {
+        bloodshot.Mesh3D.push_box(mut m, v(x - 0.35, 0.05, 48.6), v(x + 0.35, 3.0, 49.3), 0.5)
+        x += 20.0
+    }
+    m
+}
+
+priv fn build_rig() -> (Habitat, bloodshot.Geometry3D) needs { std.sys.Fs, std.tasks.Tasks } fails { bloodshot.Error } {
     let g = bloodshot.Geometry3D {}
     let panel = g.add(bloodshot.Mesh3D.panel())
     let concrete = g.add(module_concrete())
@@ -298,17 +495,51 @@ priv fn build_rig() -> (Habitat, bloodshot.Geometry3D) fails { bloodshot.Error }
     let pip_hat = g.add(pip_hat_mesh())
     let pip_eye = g.add(pip_eye_mesh())
     let ground_m = bloodshot.Mesh3D {}
-    bloodshot.Mesh3D.push_box(mut ground_m, v(-360.0, -0.6, -70.0), v(360.0, 0.0, 180.0), 0.05)
+    bloodshot.Mesh3D.push_box(mut ground_m, v(-520.0, -0.8, -70.0), v(520.0, 0.0, 460.0), 0.05)
     let ground = g.add(ground_m)
-    let river = g.add(bloodshot.Mesh3D.disc(900.0, 96u64))
+    let river = g.add(bloodshot.Mesh3D.disc(330.0, 128u64))
     let skyline = g.add(skyline_mesh())
-    let grass_m = bloodshot.Mesh3D {}
-    bloodshot.Mesh3D.push_box(mut grass_m, v(-360.0, -0.1, -70.0), v(-90.0, 0.12, -55.0), 0.1)
-    bloodshot.Mesh3D.push_box(mut grass_m, v(90.0, -0.1, -70.0), v(360.0, 0.12, -55.0), 0.1)
-    let grass = g.add(grass_m)
+    let grass = g.add(lawn_mesh())
+    let plaza = g.add(plaza_mesh())
+    let road = g.add(road_mesh())
+    let marks = g.add(marks_mesh())
+    let curb = g.add(curb_mesh())
+    let riprap = g.add(riprap_mesh())
+    let railing = g.add(railing_mesh())
+    let lamps = g.add(lamp_mesh())
+    let lampheads = g.add(lamphead_mesh())
+    let benches = g.add(bench_mesh())
+    let parking = g.add(parking_mesh())
+    let glb_pip = load_glb(mut g, "assets/habitat67/bob/pip.glb")?
+    let glb_bolt = load_glb(mut g, "assets/habitat67/bob/bolt.glb")?
+    let glb_keys = load_glb(mut g, "assets/habitat67/bob/keys.glb")?
+    let glb_tree = load_glb(mut g, "assets/habitat67/bob/tree.glb")?
+    let glb_car = load_glb(mut g, "assets/habitat67/bob/car.glb")?
+    // Poly Haven CC0 HDRI (golden hour sky + image-based lighting)
+    let hdr_bytes = try { std.sys.Fs.read("assets/habitat67/polyhaven/golden_bay_2k.hdr")? } catch {
+        std.sys.IoError { .. } => fail bloodshot.err(bloodshot.ErrorKind.Io, "missing HDRI")
+    }
+    let sky = g.daylight(hdr_bytes.view_of())?
+    let hdri = bloodshot.Environment3D { linear_filter: true, ..sky.dome }
+    let sun = sky.sun
+    let sky_fill = sky.fill
+    // Procedural PBR mineral tiles (albedo + height + roughness + normal) — realistic concrete/stone/asphalt
+    let c_tile = bloodshot.mineral_tile(.ConcreteCast, bloodshot.MineralSpec { px: 512u32, size_m: .Some(2.6), tint: v(0.95, 0.88, 0.78), age: 0.35, seed: 7u32 })
+    let mat_concrete = c_tile.material(mut g)?
+    let cd_tile = bloodshot.mineral_tile(.ConcreteBroken, bloodshot.MineralSpec { px: 512u32, size_m: .Some(2.8), tint: v(0.80, 0.74, 0.66), age: 0.45, seed: 13u32 })
+    let mat_concrete_dark = cd_tile.material(mut g)?
+    let p_tile = bloodshot.mineral_tile(.Limestone, bloodshot.MineralSpec { px: 512u32, size_m: .Some(1.6), tint: v(1.0, 0.92, 0.80), age: 0.25, seed: 21u32 })
+    let mat_plaza = p_tile.material(mut g)?
+    let r_tile = bloodshot.mineral_tile(.Basalt, bloodshot.MineralSpec { px: 512u32, size_m: .Some(2.0), tint: v(0.55, 0.56, 0.60), age: 0.35, seed: 31u32 })
+    let mat_road = r_tile.material(mut g)?
+    let k_tile = bloodshot.mineral_tile(.Basalt, bloodshot.MineralSpec { px: 256u32, size_m: .Some(1.2), tint: v(0.85, 0.82, 0.76), age: 0.6, seed: 41u32 })
+    let mat_rock = k_tile.material(mut g)?
     (Habitat {
         panel, concrete, glass, frame, green, tree, person, car, crane, bolt, keys,
-        pip_body, pip_orange, pip_hat, pip_eye, ground, river, skyline, grass
+        pip_body, pip_orange, pip_hat, pip_eye, ground, river, skyline, grass,
+        plaza, road, marks, curb, riprap, railing, lamps, lampheads, benches, parking,
+        glb_pip, glb_bolt, glb_keys, glb_tree, glb_car,
+        hdri, sun, sky_fill, mat_concrete, mat_concrete_dark, mat_plaza, mat_road, mat_rock
     }, g)
 }
 
@@ -357,17 +588,18 @@ priv fn camera_at(t: f32) -> bloodshot.Camera3D {
 
 // ───────────────────────── trace & paints ─────────────────────────
 
-priv fn trace_at(frame: u64) -> bloodshot.Trace3D {
+priv fn trace_at(frame: u64, hdri: bloodshot.Environment3D) -> bloodshot.Trace3D {
     bloodshot.Trace3D {
-        spp: 32u32, bounces: 4u32
+        spp: 32u32, bounces: 6u32
+        hdri
         temporal: .Some(bloodshot.Temporal3D { frame, history: 10u32, spatial_passes: 3u32 })
-        denoise_passes: 6u32, coverage_filter: 0.80
-        firefly_limit: 10.0, filter_glossy: 0.8
-        environment: v(0.22, 0.42, 0.78)
+        denoise_passes: 6u32, coverage_filter: 1.0
+        firefly_limit: 1.0, filter_glossy: 0.8
+        environment: v(0.02, 0.025, 0.03)
         fog: bloodshot.Fog {
-            density: 0.00025, height_falloff: 0.015, base_y: 0.0
-            start_m: 90.0, max_opacity: 0.22, color: v(0.92, 0.68, 0.46)
-            sun_inscatter: 0.8, anisotropy: 0.55, sky_distance_m: 700.0, sky_blend: 0.35
+            density: 0.00012, height_falloff: 0.015, base_y: 0.0
+            start_m: 110.0, max_opacity: 0.15, color: v(0.90, 0.70, 0.50)
+            sun_inscatter: 0.25, anisotropy: 0.55, sky_distance_m: 700.0, sky_blend: 0.15
         }
     }
 }
@@ -380,14 +612,15 @@ impl bloodshot.Painter for Habitat {
             let t = sample.t_ns.to_f32() / 1000000000.0
             let open = camera_at(t)
             let close = camera_at(t + stage.shutter_s)
-            stage.scene3d.begin_shutter(open, close, trace_at(sample.frame))
+            stage.scene3d.begin_shutter(open, close, trace_at(sample.frame, r.hdri))
 
-            // Golden-hour sun + cool sky fill
-            stage.scene3d.directional(r.panel, v(0.55, -0.34, 0.78).unit(), 15.0, v(1.0, 0.72, 0.45))
-            stage.scene3d.directional(r.panel, v(-0.50, -0.55, -0.45).unit(), 1.8, v(0.50, 0.66, 1.0))
+            // Eyedrops light recipe: HDRI dome + the photo's own sun disk + contact shadows
+            stage.scene3d.sunlight(r.panel, bloodshot.Daylight3D { dome: r.hdri, fill: r.sky_fill, sun: r.sun })
+            stage.scene3d.directional(r.panel, v(-0.50, -0.60, -0.40).unit(), 0.8, v(0.55, 0.68, 1.0))
+            stage.scene3d.contact_shadows(r.panel, 0.22, 0.35)
 
-            let concrete = bloodshot.Material3D { albedo: v(0.56, 0.50, 0.42), roughness: 0.80 }
-            let concrete_dark = bloodshot.Material3D { albedo: v(0.40, 0.36, 0.31), roughness: 0.86 }
+            let concrete = r.mat_concrete
+            let concrete_dark = r.mat_concrete_dark
             let glass = bloodshot.Material3D {
                 albedo: v(0.06, 0.10, 0.14), roughness: 0.06, metallic: 0.0, base_ior: 1.5
                 emission: v(1.0, 0.62, 0.28).mul(0.7)
@@ -404,16 +637,37 @@ impl bloodshot.Painter for Habitat {
             let pip_orange = bloodshot.Material3D { albedo: v(0.95, 0.55, 0.12), roughness: 0.6 }
             let pip_hat = bloodshot.Material3D { albedo: v(0.95, 0.76, 0.19), roughness: 0.5 }
             let pip_eye = bloodshot.Material3D { albedo: v(0.95, 0.95, 0.95), roughness: 0.2 }
-            let water = bloodshot.Material3D { albedo: v(0.03, 0.12, 0.20), roughness: 0.06, metallic: 0.0, base_ior: 1.33 }
+            let water = bloodshot.Material3D { albedo: v(0.015, 0.07, 0.15), roughness: 0.22, metallic: 0.0, base_ior: 1.33 }
             let ground_mat = bloodshot.Material3D { albedo: v(0.50, 0.48, 0.44), roughness: 0.82 }
             let grass_mat = bloodshot.Material3D { albedo: v(0.18, 0.40, 0.13), roughness: 0.88 }
             let skyline_mat = bloodshot.Material3D { albedo: v(0.58, 0.60, 0.66), roughness: 0.7 }
 
+            let plaza_mat = r.mat_plaza
+            let plaza_base = bloodshot.Material3D { albedo: v(0.30, 0.28, 0.25), roughness: 0.9 }
+            let road_mat = r.mat_road
+            let mark_mat = bloodshot.Material3D { albedo: v(0.88, 0.86, 0.78), roughness: 0.5 }
+            let curb_mat = bloodshot.Material3D { albedo: v(0.66, 0.63, 0.57), roughness: 0.8 }
+            let rock_mat = r.mat_rock
+            let metal_mat = bloodshot.Material3D { albedo: v(0.14, 0.15, 0.16), roughness: 0.4, metallic: 0.8 }
+            let lamp_mat = bloodshot.Material3D { albedo: v(1.0, 0.86, 0.62), roughness: 0.3, emission: v(1.0, 0.78, 0.45).mul(6.0) }
+            let wood_mat = bloodshot.Material3D { albedo: v(0.42, 0.27, 0.15), roughness: 0.7 }
+            let park_mat = bloodshot.Material3D { albedo: v(0.06, 0.06, 0.07), roughness: 0.85 }
+
             // Ground + river + skyline
-            stage.scene3d.instance(r.ground, bloodshot.Transform3D {}, ground_mat)
-            stage.scene3d.instance(r.river, bloodshot.Transform3D.at(v(0.0, -1.4, -260.0)), water)
+            stage.scene3d.instance(r.ground, bloodshot.Transform3D {}, plaza_base)
+            stage.scene3d.instance(r.river, bloodshot.Transform3D.at(v(0.0, -1.2, -310.0)), water)
             stage.scene3d.instance(r.grass, bloodshot.Transform3D {}, grass_mat)
             stage.scene3d.instance(r.skyline, bloodshot.Transform3D {}, skyline_mat)
+            stage.scene3d.instance(r.plaza, bloodshot.Transform3D {}, plaza_mat)
+            stage.scene3d.instance(r.road, bloodshot.Transform3D {}, road_mat)
+            stage.scene3d.instance(r.marks, bloodshot.Transform3D {}, mark_mat)
+            stage.scene3d.instance(r.curb, bloodshot.Transform3D {}, curb_mat)
+            stage.scene3d.instance(r.riprap, bloodshot.Transform3D {}, rock_mat)
+            stage.scene3d.instance(r.railing, bloodshot.Transform3D {}, metal_mat)
+            stage.scene3d.instance(r.lamps, bloodshot.Transform3D {}, metal_mat)
+            stage.scene3d.instance(r.lampheads, bloodshot.Transform3D {}, lamp_mat)
+            stage.scene3d.instance(r.benches, bloodshot.Transform3D {}, wood_mat)
+            stage.scene3d.instance(r.parking, bloodshot.Transform3D {}, park_mat)
 
             // 354 modules in three stepped clusters (12 storeys) + roof gardens, trees, people
             for c in 0..3u64 {
@@ -430,8 +684,8 @@ impl bloodshot.Painter for Habitat {
                         stage.scene3d.instance(r.frame, tf, frame)
                         stage.scene3d.instance(r.green, tf, green)
                         // trees on some roof gardens
-                        if (i + l) % 3u64 == 0u64 && l >= 1u64 {
-                            stage.scene3d.instance(r.tree, bloodshot.Transform3D.at(v(x - 1.6, y + 3.22, z0 + 0.4)), tree_mat)
+                        if (i + l) % 4u64 == 0u64 && l >= 2u64 {
+                            draw_glb(mut stage.scene3d, r.glb_tree.view_of(), bloodshot.Transform3D.at(v(x - 1.4, y + 3.22, z0 + 0.4)).scaled(0.62, 0.62, 0.62))
                         }
                     }
                     // second-depth row for the lower four levels (28 extra boxes per cluster)
@@ -459,27 +713,28 @@ impl bloodshot.Painter for Habitat {
             // Crane beside cluster 3
             stage.scene3d.instance(r.crane, bloodshot.Transform3D.at(v(205.0, 0.0, 34.0)), crane_mat)
 
-            // Giant gold bolt + key ring on the plaza
-            stage.scene3d.instance(r.bolt, bloodshot.Transform3D.at(v(0.0, 0.0, 46.0)), gold)
-            stage.scene3d.instance(r.keys, bloodshot.Transform3D.at(v(10.0, 0.05, 54.0)), gold)
+            // Giant gold bolt + key ring on the plaza (Bob high-detail GLBs)
+            draw_glb(mut stage.scene3d, r.glb_bolt.view_of(), bloodshot.Transform3D.at(v(0.0, 0.0, 46.0)))
+            draw_glb(mut stage.scene3d, r.glb_keys.view_of(), bloodshot.Transform3D.at(v(10.0, 0.05, 54.0)).scaled(2.2, 2.2, 2.2))
 
-            // Cars under the front road
-            for i in 0..6u64 {
-                let cx2: f32 = -40.0 + i.to_f32() * 14.0
-                stage.scene3d.instance(r.car, bloodshot.Transform3D.at(v(cx2, 0.0, 66.0)).yaw(0.0), car_mat)
+            // Cars: on the road + parked under the deck (Bob GLB)
+            for i in 0..10u64 {
+                let cx2: f32 = -110.0 + i.to_f32() * 24.0
+                draw_glb(mut stage.scene3d, r.glb_car.view_of(), bloodshot.Transform3D.at(v(cx2, 0.06, 62.0)))
+            }
+            for i in 0..8u64 {
+                let cx3: f32 = -105.0 + i.to_f32() * 28.0
+                draw_glb(mut stage.scene3d, r.glb_car.view_of(), bloodshot.Transform3D.at(v(cx3, 0.05, 51.0)).yaw(1.5708))
+            }
+            // Extra promenade trees (Bob GLB)
+            for i in 0..10u64 {
+                let tx: f32 = -220.0 + i.to_f32() * 48.0
+                draw_glb(mut stage.scene3d, r.glb_tree.view_of(), bloodshot.Transform3D.at(v(tx, 0.16, -53.5)).scaled(0.9, 0.9, 0.9))
             }
 
-            // Pip: top terrace + plaza (violet body, orange feet/beak, yellow hard hat, white eyes)
-            let pip_top = bloodshot.Transform3D.at(v(0.0, 36.6, -35.2))
-            stage.scene3d.instance(r.pip_body, pip_top, pip_violet)
-            stage.scene3d.instance(r.pip_orange, pip_top, pip_orange)
-            stage.scene3d.instance(r.pip_hat, pip_top, pip_hat)
-            stage.scene3d.instance(r.pip_eye, pip_top, pip_eye)
-            let pip_ground = bloodshot.Transform3D.at(v(34.0, 0.0, 38.0)).yaw(-0.5)
-            stage.scene3d.instance(r.pip_body, pip_ground, pip_violet)
-            stage.scene3d.instance(r.pip_orange, pip_ground, pip_orange)
-            stage.scene3d.instance(r.pip_hat, pip_ground, pip_hat)
-            stage.scene3d.instance(r.pip_eye, pip_ground, pip_eye)
+            // Pip: top terrace + plaza (Bob high-detail GLB: violet body, orange feet/beak, yellow hard hat, white eyes)
+            draw_glb(mut stage.scene3d, r.glb_pip.view_of(), bloodshot.Transform3D.at(v(0.0, 36.6, -35.2)).scaled(1.6, 1.6, 1.6))
+            draw_glb(mut stage.scene3d, r.glb_pip.view_of(), bloodshot.Transform3D.at(v(34.0, 0.0, 38.0)).yaw(-0.5).scaled(2.2, 2.2, 2.2))
 
             stage.set_cinema_grade(bloodshot.studio_looks.grade_golden_hour())
         }
@@ -488,7 +743,7 @@ impl bloodshot.Painter for Habitat {
 
 // ───────────────────────── scene ─────────────────────────
 
-pub fn build_scene() -> bloodshot.Scene<Habitat> fails { bloodshot.Error } {
+pub fn build_scene() -> bloodshot.Scene<Habitat> needs { std.sys.Fs, std.tasks.Tasks } fails { bloodshot.Error } {
     let (rig, g) = build_rig()?
     let seq = bloodshot.Seq.new()
     let _ = seq.beat("Brief")
@@ -521,7 +776,7 @@ pub fn build_scene() -> bloodshot.Scene<Habitat> fails { bloodshot.Error } {
 
 pub fn run(args: Vec<str>) -> u8 needs {
     std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio, std.sys.Clock,
-    ui.WindowHost, bloodshot.Host, bloodshot.TextHost
+    ui.WindowHost, bloodshot.Host, bloodshot.TextHost, std.tasks.Tasks
 } {
     let params = try { bloodshot.FilmParams.parse(args)? } catch { u => return cli.report(u) }
     try {
@@ -536,7 +791,7 @@ pub fn run(args: Vec<str>) -> u8 needs {
 }
 
 pub fn main() -> u8 {
-    provide { bloodshot.FilmHost } {
+    provide { bloodshot.FilmHost, std.tasks.PoolTasks } {
         run(std.os.args())
     }
 }
